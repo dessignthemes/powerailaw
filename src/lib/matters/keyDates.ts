@@ -53,6 +53,7 @@ export type KeyFacts = {
   initialDeposit?: string;
   additionalDeposit?: string;
   mortgageAmount?: string;
+  escrowHolder?: string; // who holds the deposit
   cash?: boolean; // cash purchase: no mortgage contingency
 };
 

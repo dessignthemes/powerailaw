@@ -41,6 +41,7 @@ const CONTRACT: DetailSection = {
     { key: "deposit1", label: "First deposit", kind: "money" },
     { key: "deposit2", label: "Second deposit", kind: "money" },
     { key: "totalDeposit", label: "Total deposit", kind: "money" },
+    { key: "escrowHolder", label: "Deposit held by", placeholder: "Who holds the deposit in escrow" },
     { key: "depositPayableTo", label: "Deposit payable to", placeholder: "Escrow holder (check payee)" },
     { key: "depositMailedTo", label: "Deposit mailed to", placeholder: "Escrow holder's address" },
     { key: "mortgageAmount", label: "Mortgage amount", kind: "money" },

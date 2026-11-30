@@ -261,7 +261,7 @@ export default function KeyDatesCard({ api, onOpenDocuments }: { api: KeyDatesAp
         {matter && <MatterOutcome matter={matter} />}
         {(facts?.property || facts?.purchasePrice) && (
           <div className="text-[13px] text-muted">
-            {[facts.property, facts.purchasePrice && `Price ${facts.purchasePrice}`, facts.buyers?.length && `Buyer: ${facts.buyers.join(", ")}`, facts.sellers?.length && `Seller: ${facts.sellers.join(", ")}`]
+            {[facts.property, facts.purchasePrice && `Price ${facts.purchasePrice}`, facts.buyers?.length && `Buyer: ${facts.buyers.join(", ")}`, facts.sellers?.length && `Seller: ${facts.sellers.join(", ")}`, facts.escrowHolder && `Deposit held by: ${facts.escrowHolder}`]
               .filter(Boolean)
               .join(" · ")}
           </div>
