@@ -497,9 +497,11 @@ export default function MattersPage() {
 }
 
 // ── Sort by ──────────────────────────────────────────────────────────────────
-type SortKey = "default" | "numberDesc" | "numberAsc" | "nameAsc" | "nameDesc" | "clientAsc" | "updated" | "newest" | "oldest" | "due";
+type SortKey = "default" | "openedDesc" | "openedAsc" | "numberDesc" | "numberAsc" | "nameAsc" | "nameDesc" | "clientAsc" | "updated" | "newest" | "oldest" | "due";
 const SORTS: { key: SortKey; label: string }[] = [
   { key: "default", label: "Default" },
+  { key: "openedDesc", label: "Date opened (newest first)" },
+  { key: "openedAsc", label: "Date opened (oldest first)" },
   { key: "numberDesc", label: "Matter number (newest first)" },
   { key: "numberAsc", label: "Matter number (oldest first)" },
   { key: "nameAsc", label: "Name A–Z" },
@@ -517,6 +519,9 @@ const numberKey = (m: Matter) => {
   const n = numberOf(m)?.match(/-(\d{4})-(\d+)/);
   return n ? Number(n[1]) * 1e7 + Number(n[2]) : null;
 };
+// When the file was opened: the matter's Open date, else the day it was made in
+// LawPower (not for imported matters: that's the import day). None → last.
+const openedKey = (m: Matter): string | null => m.openDate?.slice(0, 10) || (/^Imported\b/m.test(m.description ?? "") ? null : m.createdAt?.slice(0, 10) || null);
 function sortMatters(list: Matter[], by: SortKey, clientName: (m: Matter) => string): Matter[] {
   if (by === "default") return list;
   const a = [...list];
@@ -524,6 +529,10 @@ function sortMatters(list: Matter[], by: SortKey, clientName: (m: Matter) => str
   const last = <T,>(x: T | null, y: T | null, cmp: (p: T, q: T) => number) => (x === null ? (y === null ? 0 : 1) : y === null ? -1 : cmp(x, y));
   a.sort((x, y) => {
     switch (by) {
+      case "openedDesc":
+        return last(openedKey(x), openedKey(y), (p, q) => q.localeCompare(p)) || last(numberKey(x), numberKey(y), (p, q) => q - p);
+      case "openedAsc":
+        return last(openedKey(x), openedKey(y), (p, q) => p.localeCompare(q)) || last(numberKey(x), numberKey(y), (p, q) => p - q);
       case "numberDesc":
         return last(numberKey(x), numberKey(y), (p, q) => q - p);
       case "numberAsc":

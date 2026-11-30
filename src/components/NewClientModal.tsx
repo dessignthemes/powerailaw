@@ -1,5 +1,7 @@
 "use client";
 
+import { nameInitials } from "@/lib/initials";
+
 import { useState } from "react";
 import {
   X,
@@ -42,11 +44,9 @@ export const typeMeta: Record<ClientType, { icon: typeof User }> = {
 
 const avatarPalette = ["#B03A6B", "#3B6BA5", "#8A6D1D", "#4E7C59", "#7B4EA6", "#A5522C"];
 
+// "Ms. Monika Dziewa" → MD, "John Paul Smith" → JS (titles and middle names left out).
 export function getInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return (words[0][0] + words[1][0]).toUpperCase();
+  return nameInitials(name, 2) || "?";
 }
 
 export function getAvatarColor(name: string): string {

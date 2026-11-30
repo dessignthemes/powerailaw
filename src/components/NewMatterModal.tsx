@@ -58,6 +58,7 @@ export type Matter = {
   matterCode?: string | null;
   matterNumber?: string | null;
   matterSeq?: number | null;
+  openDate?: string | null; // "Open date" in the matter's details (read only here)
   notProceedingReason?: string | null; // why the client didn't go ahead (optional)
   closedAt?: string | null; // when it was closed
   statusChangedAt?: string | null;

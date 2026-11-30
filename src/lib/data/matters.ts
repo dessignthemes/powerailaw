@@ -69,6 +69,7 @@ function toMatter(row: MatterRow, emails?: Map<string, string>): Matter {
     matterCode: row.matter_code ?? null,
     matterNumber: row.matter_number ?? null,
     matterSeq: row.matter_seq ?? null,
+    openDate: (row as { open_date?: string | null }).open_date ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
