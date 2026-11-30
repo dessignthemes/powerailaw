@@ -892,8 +892,8 @@ export default function InboxPage() {
           boards={boards}
           onClose={() => setTaskFrom(null)}
           onCreate={(task) => {
-            // A task from an email filed to a matter belongs to that matter.
-            addTask(taskFrom.matter ? { ...task, matterId: taskFrom.matter.id } : task);
+            // The matter picked in the window (it starts as the email's matter).
+            addTask(task);
             setTaskFrom(null);
             setActionNote(`Task created: "${task.title}". It's on the Workflow board.`);
           }}

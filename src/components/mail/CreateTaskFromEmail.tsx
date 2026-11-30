@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, X, ExternalLink } from "lucide-react";
+import { Loader2, X, ExternalLink, Search, Briefcase } from "lucide-react";
+import ClickAway from "@/components/ClickAway";
+import { numberOf } from "@/components/NewMatterModal";
+import { matterTag } from "@/lib/mail/matterTag";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import { todayYmd, type TaskPriority } from "@/components/NewTaskModal";
 import SelectBox from "@/components/SelectBox";
@@ -44,7 +47,32 @@ export default function CreateTaskFromEmail({
   onClose: () => void;
   onCreate: (task: Parameters<ReturnType<typeof useWorkspaceData>["addTask"]>[0], boardId: string | null) => void;
 }) {
-  const { generalName, meEmail } = useWorkspaceData();
+  const { generalName, meEmail, matters, refreshMatters } = useWorkspaceData();
+  // The matter the task is for: the one the email is filed to, else a matter
+  // number in the subject; can be changed or left empty.
+  const [matterId, setMatterId] = useState<string | null>(() => {
+    if (email.matter?.id) return email.matter.id;
+    const byNumber = new Map(matters.map((m) => [numberOf(m) ?? "", m] as const).filter(([n]) => n));
+    return matterTag(email.subject ?? "", byNumber)?.id ?? null;
+  });
+  const [matterOpen, setMatterOpen] = useState(false);
+  const [matterQ, setMatterQ] = useState("");
+  const matter = matters.find((m) => m.id === matterId) ?? null;
+  const matterList = matters
+    .filter((m) => !["Closed", "Not proceeding"].includes(m.status) || m.id === matterId)
+    .filter((m) => !matterQ.trim() || matterQ.toLowerCase().split(/\s+/).every((w) => `${numberOf(m) ?? ""} ${m.title}`.toLowerCase().includes(w)))
+    .sort((a, b) => (b.matterSeq ?? 0) - (a.matterSeq ?? 0))
+    .slice(0, 50);
+  function pickMatter(id: string | null) {
+    setMatterId(id);
+    setMatterOpen(false);
+    setMatterQ("");
+    // A board named like the matter's type (REP, RES…) is the likely board.
+    const m = matters.find((x) => x.id === id);
+    const code = (m ? m.matterCode ?? numberOf(m)?.split("-")[0] ?? "" : "").toUpperCase();
+    const b = code ? boards.find((x) => x.name.trim().toUpperCase() === code) : null;
+    if (b) setBoard(b.id);
+  }
   // What the assigner expects, separate from the email itself.
   const [instructions, setInstructions] = useState("");
   const [title, setTitle] = useState(email.subject?.trim() || `Email from ${email.from || email.fromEmail}`);
@@ -110,6 +138,7 @@ export default function CreateTaskFromEmail({
         ...(due && dueTime ? { dueTime } : {}),
         comments: [],
         boardId,
+        matterId,
       },
       boardId
     );
@@ -122,7 +151,7 @@ export default function CreateTaskFromEmail({
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-[19px] font-semibold">Create task from email</h2>
-            <p className="text-[13px] text-muted">The email stays in your mailbox; the task goes to your team&apos;s board.</p>
+            <p className="text-[13px] text-muted">The email stays in your mailbox; the task goes to your team&apos;s board and, if you pick one, to the matter.</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
             <X size={18} />
@@ -131,6 +160,63 @@ export default function CreateTaskFromEmail({
 
         <label className="block text-[12.5px] font-medium text-muted mb-1">Task</label>
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} className={`${field} mb-3`} autoFocus />
+
+        <label className="block text-[12.5px] font-medium text-muted mb-1">Matter</label>
+        <div className="relative mb-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (!matterOpen) refreshMatters();
+              setMatterOpen((o) => !o);
+            }}
+            className={`${field} flex items-center gap-2 text-left`}
+          >
+            <Briefcase size={14} className="text-muted flex-shrink-0" />
+            {matter ? (
+              <span className="flex-1 min-w-0 truncate">
+                <span className="font-semibold">{numberOf(matter) ?? ""}</span> <span className="text-muted">{matter.title}</span>
+              </span>
+            ) : (
+              <span className="flex-1 text-muted-light">No matter (pick one to put the task on it)</span>
+            )}
+            {matter && (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-label="Close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  pickMatter(null);
+                }}
+                className="w-5 h-5 rounded-full flex items-center justify-center text-muted hover:text-ink hover:bg-[#E7E5E1]"
+              >
+                <X size={12} />
+              </span>
+            )}
+          </button>
+          {matterOpen && (
+            <>
+              <ClickAway onClose={() => setMatterOpen(false)} />
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-20 bg-white border border-line rounded-2xl p-1.5">
+                <div className="flex items-center gap-2 bg-[#F3F2F0] rounded-full px-3 py-1.5 mb-1">
+                  <Search size={13} className="text-muted" />
+                  <input autoFocus value={matterQ} onChange={(e) => setMatterQ(e.target.value)} placeholder="Matter number or name" className="flex-1 bg-transparent outline-none text-[13.5px]" />
+                </div>
+                <div className="max-h-[240px] overflow-y-auto">
+                  {matterList.length === 0 ? (
+                    <div className="px-3 py-2.5 text-[13px] text-muted">No matching matters</div>
+                  ) : (
+                    matterList.map((m) => (
+                      <button key={m.id} type="button" onClick={() => pickMatter(m.id)} className={`w-full text-left px-3 py-2 rounded-xl text-[13.5px] ${m.id === matterId ? "bg-[#F3F2F0]" : "hover:bg-[#F3F2F0]"}`}>
+                        <span className="font-semibold">{numberOf(m) ?? ""}</span> <span className="text-muted">{m.title}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
 
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div>
@@ -150,9 +236,9 @@ export default function CreateTaskFromEmail({
           </div>
           <div>
             <label className="block text-[12.5px] font-medium text-muted mb-1">Due date and time</label>
-            <div className="flex gap-2">
-              <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={`${field} flex-1 min-w-0`} />
-              <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} disabled={!due} aria-label="Due time (optional)" className={`${field} w-[130px] disabled:opacity-50`} />
+            <div className="grid grid-cols-[minmax(0,1fr)_130px] gap-2">
+              <input type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" className={`${field} min-w-0`} />
+              <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} disabled={!due} aria-label="Due time (optional)" className={`${field} min-w-0 disabled:opacity-50`} />
             </div>
           </div>
           <div>
