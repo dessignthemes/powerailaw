@@ -105,7 +105,9 @@ export default function InvitePage() {
           </div>
         )}
 
-        {s && s.alreadyMember && (
+        {/* Signed in as someone else (e.g. the person who sent the invite, on a shared
+            computer): say so first, before "already in the workspace". */}
+        {s && s.emailMatches && s.alreadyMember && (
           <div className="text-center">
             <Check size={22} className="mx-auto mb-3 text-[#2F5E2A]" />
             <p className="text-[14.5px] mb-6">You&apos;re already in the {s.teamDomain} workspace.</p>
@@ -115,13 +117,13 @@ export default function InvitePage() {
           </div>
         )}
 
-        {s && !s.alreadyMember && !s.emailMatches && (
+        {s && !s.emailMatches && (
           <div className="text-center">
             <AlertTriangle size={22} strokeWidth={1.5} className="mx-auto mb-3 text-muted" />
             <h1 className="font-display text-[20px] font-semibold mb-2">Wrong account</h1>
             <p className="text-[14px] text-muted mb-6">
-              This invite is for <span className="text-ink font-medium">{s.invitedEmail}</span>, but you&apos;re signed in as{" "}
-              <span className="text-ink font-medium">{s.signedInAs}</span>.
+              This invite is for <span className="text-ink font-medium">{s.invitedEmail}</span>, but this browser is signed in as{" "}
+              <span className="text-ink font-medium">{s.signedInAs}</span>. Click below, then pick {s.invitedEmail} when Microsoft or Google asks which account to use.
             </p>
             <button onClick={switchAccount} className="w-full bg-btn text-ink py-3 rounded-full text-[14.5px] font-medium hover:bg-btn-hover">
               Sign in as {s.invitedEmail}

@@ -21,8 +21,10 @@ export default function LoginPage() {
       options: {
         redirectTo: `${window.location.origin}/auth/callback`,
         scopes: provider === "google" ? GOOGLE_FULL_SCOPES : MICROSOFT_FULL_SCOPES,
-        queryParams:
-          provider === "google" ? { access_type: "offline", prompt: "consent" } : undefined,
+        // Always ask which account: on a shared computer (or one where someone
+        // else's Outlook / Google is signed in) the browser would otherwise sign
+        // in as that person without asking.
+        queryParams: provider === "google" ? { access_type: "offline", prompt: "consent select_account" } : { prompt: "select_account" },
       },
     });
 
