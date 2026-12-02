@@ -319,7 +319,8 @@ function MessageView({ m, onClose, onRemove, onForward }: { m: Msg; onClose: () 
   );
 }
 
-function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; client: Client | null; onClose: () => void; onLogged: (m: Msg[]) => void }) {
+// matter null: picked in matterSlot first (Communications → New → Text message).
+export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: { matter: Matter | null; client: Client | null; matterSlot?: React.ReactNode; onClose: () => void; onLogged: (m: Msg[]) => void }) {
   const [direction, setDirection] = useState<"out" | "in">("out");
   const [phone, setPhone] = useState(client?.phone ?? "");
   const [body, setBody] = useState("");
@@ -336,6 +337,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
   }, []);
 
   async function sendRc() {
+    if (!matter) return setError("Pick the matter this text is about first.");
     if (!body.trim()) return setError("Type the message first.");
     setBusy(true);
     setError(null);
@@ -352,6 +354,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
     }
   }
   async function log() {
+    if (!matter) return setError("Pick the matter this text is about first.");
     if (!body.trim()) return setError("Type the message first.");
     setBusy(true);
     setError(null);
@@ -381,6 +384,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
   return (
     <Modal title="Text message" onClose={onClose}>
       <div className="px-6 pb-5 flex flex-col gap-3">
+        {matterSlot}
         <div className="inline-flex self-start bg-chip rounded-full p-1">
           {(["out", "in"] as const).map((d) => (
             <button key={d} onClick={() => setDirection(d)} className={`px-3.5 py-1.5 rounded-full text-[13px] font-medium ${direction === d ? "bg-white " : "text-muted"}`}>
@@ -391,6 +395,11 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
         <label className="flex flex-col gap-1">
           <span className="text-[12.5px] font-semibold text-muted">Phone</span>
           <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(732) 555-0100" className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none" />
+          {!phone.trim() && client?.phone && (
+            <button type="button" onClick={() => setPhone(client.phone ?? "")} className="self-start text-[12.5px] text-muted underline underline-offset-2 hover:text-ink">
+              Use {client.name}&apos;s number ({client.phone})
+            </button>
+          )}
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-[12.5px] font-semibold text-muted">Message</span>
@@ -432,7 +441,9 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
           )}
         </div>
         <div className="text-[12px] text-muted">
-          {direction === "in"
+          {!matter
+            ? "Pick the matter first: the text is saved to that matter's Emails & texts."
+            : direction === "in"
             ? "Saves a text you received to this matter."
             : rc?.connected
               ? `Sent from your RingCentral number${rc.fromNumber ? ` (${rc.fromNumber})` : ""}. LawPower checks it was delivered, then saves it to this matter.`

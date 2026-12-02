@@ -38,6 +38,7 @@ export default function ComposeEmail({
   forwardMessage,
   replyMessage,
   footnote,
+  matterSlot,
   onClose,
   onOpened,
   onSent,
@@ -54,6 +55,7 @@ export default function ComposeEmail({
   forwardMessage?: { provider: Provider; id: string } | null; // forward it from LawPower (attachments included)
   replyMessage?: { provider: Provider; id: string } | null; // reply in the same conversation (the mailbox quotes the original)
   footnote?: string;
+  matterSlot?: React.ReactNode; // e.g. a matter picker (Communications → New → Email), shown above To
   onClose: () => void;
   onOpened?: () => void;
   onSent?: () => void;
@@ -214,6 +216,7 @@ export default function ComposeEmail({
           </button>
         </div>
         <div className="px-6 pb-5 flex flex-col gap-3">
+          {matterSlot}
           {/* To, Cc and Bcc, each with the matter's people (and the firm's staff) to pick from. */}
           <div className="flex flex-col gap-2">
             <RecipientField label="To" value={to} onChange={setTo} people={people} placeholder={people ? "Pick from the list, or type an address" : "name@example.com (several: separate with commas)"} />

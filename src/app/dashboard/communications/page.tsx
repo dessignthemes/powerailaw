@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Phone, PhoneIncoming, PhoneOutgoing, Laptop, Mail, MessageSquare, Mic, MessagesSquare, Plus, ChevronDown, Loader2, X, Check, Trash2, Search, ListChecks,
@@ -9,6 +9,9 @@ import ClickAway from "@/components/ClickAway";
 import { pageBtnB, pageBtnOpenB, smallBtnB, menuPanel, frameOuter, frameInner, frameTitle } from "@/lib/ui";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import type { Client } from "@/components/NewClientModal";
+import ComposeEmail from "@/components/mail/ComposeEmail";
+import { TextComposer } from "@/components/matters/MatterEmails";
+import { numberOf } from "@/components/NewMatterModal";
 
 type View = "calls" | "portals" | "emails" | "texts" | "meetings" | "internal";
 type MatterRef = { id: string; number: string | null; title: string } | null;
@@ -50,7 +53,7 @@ function MatterBadge({ m }: { m: MatterRef }) {
 }
 
 // Searchable matter picker (number or name).
-function MatterPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+function MatterPicker({ value, onChange, placeholder = "Matter number or name (optional)" }: { value: string; onChange: (id: string) => void; placeholder?: string }) {
   const { matters } = useWorkspaceData();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -68,7 +71,7 @@ function MatterPicker({ value, onChange }: { value: string; onChange: (id: strin
     );
   return (
     <div className="relative">
-      <input value={q} onChange={(e) => (setQ(e.target.value), setOpen(true))} onFocus={() => setOpen(true)} placeholder="Matter number or name (optional)" aria-label="Matter" className={`${input} w-full`} />
+      <input value={q} onChange={(e) => (setQ(e.target.value), setOpen(true))} onFocus={() => setOpen(true)} placeholder={placeholder} aria-label="Matter" className={`${input} w-full`} />
       {open && list.length > 0 && (
         <>
           <ClickAway onClose={() => setOpen(false)} />
@@ -104,6 +107,78 @@ function Modal({ title, onClose, busy, children }: { title: string; onClose: () 
         <div className="px-6 pb-6 text-[13.5px]">{children}</div>
       </div>
     </div>
+  );
+}
+
+// The matter an email or text is about: it's saved to that matter's Emails & texts.
+function MatterField({ value, onChange, what }: { value: string; onChange: (id: string) => void; what: "email" | "text" }) {
+  const { matters } = useWorkspaceData();
+  const m = matters.find((x) => x.id === value);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[12.5px] font-semibold text-muted">Matter</span>
+      <MatterPicker value={value} onChange={onChange} placeholder="Type the matter number or name" />
+      <span className="text-[12px] text-muted">
+        {m
+          ? what === "email"
+            ? numberOf(m)
+              ? `Saved to ${numberOf(m)}'s Emails & texts: the matter number goes in the subject, so replies are filed there too.`
+              : "This matter has no matter number yet, so the email can't be filed to it automatically. Give the matter a number first."
+            : `Saved to ${numberOf(m) ?? m.title}'s Emails & texts.`
+          : what === "email"
+            ? "Pick the matter so the email (and every reply) is saved to it."
+            : "Pick the matter so the text is saved to it."}
+      </span>
+    </div>
+  );
+}
+
+// Communications → New → Email: the usual email window, with the matter picked at the top.
+function EmailModal({ onClose, onSent }: { onClose: () => void; onSent: (msg: string) => void }) {
+  const { matters } = useWorkspaceData();
+  const [matterId, setMatterId] = useState("");
+  const matter = matters.find((m) => m.id === matterId) ?? null;
+  // Sent here (the window shows "Sent" for a moment, then closes), or opened in Outlook / Gmail to send there.
+  const sentHere = useRef(false);
+  const where = matter ? numberOf(matter) ?? matter.title : null;
+  return (
+    <ComposeEmail
+      matterId={matter?.id ?? null}
+      matterNumber={matter ? numberOf(matter) : null}
+      providers={[]}
+      matterSlot={<MatterField value={matterId} onChange={setMatterId} what="email" />}
+      footnote={matter ? "Once sent, it's saved to this matter's Emails & texts." : undefined}
+      onClose={onClose}
+      onSent={() => (sentHere.current = true)}
+      onOpened={() =>
+        onSent(
+          sentHere.current
+            ? where
+              ? `Email sent. It's saved to ${where} (it shows here once your mailbox is checked).`
+              : "Email sent."
+            : where
+              ? `The email opened in your mailbox. Once you send it, it's saved to ${where}.`
+              : "The email opened in your mailbox."
+        )
+      }
+    />
+  );
+}
+
+// Communications → New → Text message: the matter's text window, with the matter picked at the top.
+function TextModal({ onClose, onSaved }: { onClose: () => void; onSaved: (msg: string) => void }) {
+  const { matters, clients } = useWorkspaceData();
+  const [matterId, setMatterId] = useState("");
+  const matter = matters.find((m) => m.id === matterId) ?? null;
+  const client = matter?.clientId ? clients.find((c) => c.id === matter.clientId) ?? null : null;
+  return (
+    <TextComposer
+      matter={matter}
+      client={client}
+      matterSlot={<MatterField value={matterId} onChange={setMatterId} what="text" />}
+      onClose={onClose}
+      onLogged={() => onSaved(`Text saved to ${matter ? numberOf(matter) ?? matter.title : "the matter"}.`)}
+    />
   );
 }
 
@@ -420,7 +495,7 @@ function InternalModal({ onClose, onSaved }: { onClose: () => void; onSaved: (ms
 export default function CommunicationsPage() {
   const [view, setView] = useState<View>("calls");
   const [newOpen, setNewOpen] = useState(false);
-  const [modal, setModal] = useState<"call" | "internal" | null>(null);
+  const [modal, setModal] = useState<"call" | "internal" | "email" | "text" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [data, setData] = useState<{ view: View; items: unknown[] } | null>(null);
@@ -507,7 +582,8 @@ export default function CommunicationsPage() {
                   {[
                     { icon: Phone, label: "Phone call", sub: "Log it; add a call-back task", go: () => setModal("call") },
                     { icon: MessagesSquare, label: "Internal message", sub: "To colleagues, about a matter", go: () => setModal("internal") },
-                    { icon: Mail, label: "Email", sub: "Write it in the Inbox", href: "/dashboard/inbox" },
+                    { icon: Mail, label: "Email", sub: "Send it and save it to a matter", go: () => setModal("email") },
+                    { icon: MessageSquare, label: "Text message", sub: "Send or log it on a matter", go: () => setModal("text") },
                     { icon: Mic, label: "Meeting", sub: "Add it in the Calendar", href: "/dashboard/calendar" },
                   ].map((o) =>
                     o.href ? (
@@ -754,6 +830,8 @@ export default function CommunicationsPage() {
       </div>
       {modal === "call" && <CallModal onClose={() => setModal(null)} onSaved={(m) => saved(m, "calls")} />}
       {modal === "internal" && <InternalModal onClose={() => setModal(null)} onSaved={(m) => saved(m, "internal")} />}
+      {modal === "email" && <EmailModal onClose={() => setModal(null)} onSent={(m) => saved(m, "emails")} />}
+      {modal === "text" && <TextModal onClose={() => setModal(null)} onSaved={(m) => saved(m, "texts")} />}
     </div>
   );
 }
