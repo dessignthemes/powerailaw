@@ -27,6 +27,7 @@ import NewClientModal, { Client, getInitials, getAvatarColor } from "@/component
 import PracticeAreaList from "@/components/matters/PracticeAreaList";
 import { PRACTICE_AREAS_SORTED, type PracticeArea } from "@/lib/matters/practiceAreas";
 import { SUGGESTED_CODES, cleanCode, isValidCode, formatMatterNumber, NUMBER_PATTERN, cleanNumber } from "@/lib/matters/numbering";
+import FlatFeePicker from "@/components/billing/FlatFeePicker";
 
 // Alphabetical by name, ignoring titles ("Mr. Adam Nowak" sorts under A).
 const sortName = (n: string) => n.replace(/^(mr|mrs|ms|miss|dr|prof|hon|rev)\.?\s+/i, "").trim().toLowerCase();
@@ -715,6 +716,8 @@ export default function NewMatterModal({
             onChange={setHourlyRate}
             numeric
           />
+          {/* Flat fee: the price from the firm's billing schedule (Settings → Time tracking). */}
+          {billingType === "Flat fee" && <FlatFeePicker label="From fee schedule" onPick={(f) => setValue(String(f.price))} />}
         </div>
     </>
   );
