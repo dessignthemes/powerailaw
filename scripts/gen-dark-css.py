@@ -13,22 +13,24 @@ BG={
  'FDECEC':'#3a2024','FFF6F6':'#2d1d20','FDEEEE':'#3a2024','FADADA':'#4a2529','FDE8E8':'#3a2024','FBD5D5':'#4a2529',
  # amber
  'FDF1E7':'#36291b','FFF8EE':'#2f251a','FFF4E5':'#36291b','FFF1DE':'#36291b','F9E1C0':'#45331e','F5E3B3':'#41361c',
- # blue (Government tag)
+ # blue (Vendor tag)
  'EAF0FB':'#1f2a3a',
+ # yellow (Company) and pink (Trusts & estates) bubbles
+ 'FFF8DB':'#33301c','FCE8F2':'#36202c',
  # green
  'F1F7EF':'#1c2f22','E7F6EE':'#1c2f22','E8F6EE':'#1c2f22','EFF8F2':'#1c2f22','CAF0D9':'#21402c','DCEBD8':'#21402c',
 }
 BORDER={
  'EBEAE7':'#2e333d','E9E7E4':'#30353f','E8E6E2':'#30353f','E5E3DF':'#333945','E3E0DB':'#363c48','E0DDD8':'#3a4150','E6E4E0':'#333945',
  'DAD7D1':'#3a4150','D1CDC6':'#4a5264','F1F0ED':'#2a2f39','DCE6F5':'#2f3a4f','DDDAD5':'#3a4150','D6D3CC':'#4a5264','C4BFB5':'#5a6479',
- 'C5D3EE':'#34425e','F6C9C9':'#5a2c2f','F3C2C2':'#5a2c2f','F6D4A6':'#5a4526','E6CF8F':'#5a4b26','B9D6B2':'#2f5a3a',
+ 'C5D3EE':'#34425e','F6C9C9':'#5a2c2f','F3C2C2':'#5a2c2f','F6D4A6':'#5a4526','E6CF8F':'#5a4b26','B9D6B2':'#2f5a3a','EED98A':'#5a5126','F1C2DA':'#5a2c44',
 }
 TEXT={
  '1B191A':'#E7E9EE','5B616B':'#9AA1AE','6B7280':'#9AA1AE',
  '9F1D1D':'#F2A5A5','B42318':'#F2A5A5','B4232C':'#F2A5A5',
  '8A4B14':'#E9C18A','8A6D1D':'#E5CC85','6B5415':'#E5CC85',
  '2F5E2A':'#9BD8A8','155C3A':'#9BD8A8','14532D':'#9BD8A8','1F7A4D':'#9BD8A8',
- '2D4F8A':'#9db7f5','1f3a93':'#9db7f5','1F3A93':'#9db7f5','2B6CB0':'#9db7f5','4C2E91':'#c2aef2',
+ '2D4F8A':'#9db7f5','7A5D00':'#E5CC85','9D2C63':'#F0A9CB','1f3a93':'#9db7f5','1F3A93':'#9db7f5','2B6CB0':'#9db7f5','4C2E91':'#c2aef2',
 }
 def esc(c): return re.sub(r'([\[\]#:/.!%,()])',r'\\\1',c)
 STATES={'':'','hover:':':hover','focus:':':focus','focus-within:':':focus-within','group-hover:':''}

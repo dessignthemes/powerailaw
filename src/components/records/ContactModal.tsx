@@ -1,5 +1,7 @@
 "use client";
 
+import { chipTone, groupTone } from "@/lib/ui";
+
 import ContactRelationships from "@/components/records/ContactRelationships";
 import MatterLinks from "@/components/matters/MatterLinks";
 import { useEffect, useState } from "react";
@@ -196,7 +198,7 @@ export default function ContactModal({
                   if (category !== k && (category === "vendor" || category === "government")) setVendorType(""); // types differ per group
                 }}
                 className={`px-3 py-1 rounded-full text-[12.5px] font-medium border transition-colors ${
-                  category === k ? "bg-btn border-btn text-ink" : "bg-white border-[#E3E0DB] text-ink hover:bg-chip"
+                  category === k ? (k === "other" ? "bg-btn border-btn text-ink" : chipTone[groupTone(k)]) : "bg-white border-[#E3E0DB] text-ink hover:bg-chip"
                 }`}
               >
                 {l}

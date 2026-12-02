@@ -1,7 +1,7 @@
 "use client";
 
 import ClickAway from "@/components/ClickAway";
-import { menuPanel, frameOuter, frameInner, frameTitle, pageBtnB, pageBtnOpenB } from "@/lib/ui";
+import { menuPanel, frameOuter, frameInner, frameTitle, pageBtnB, pageBtnOpenB, chipTone, kindTone, groupTone } from "@/lib/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X, ChevronDown, ChevronRight, Loader2, CircleUser, Briefcase, User, Building2, Bookmark, Download, Plus, ShieldCheck, Merge, Landmark, ScrollText, Filter, Check } from "lucide-react";
@@ -537,18 +537,12 @@ export default function RecordsPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-[14.5px] font-medium truncate">{r.name}</span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white border border-[#E8E6E2] text-[11.5px] font-medium text-ink flex-shrink-0">
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11.5px] font-medium flex-shrink-0 ${chipTone[kindTone(r.kind)]}`}>
                       {KIND_LABEL[r.kind]}
                     </span>
                     {r.tag && (
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11.5px] font-medium flex-shrink-0 border ${
-                          r.cat === "vendor"
-                            ? "bg-[#FFF4E5] border-[#F6D4A6] text-[#8A4B14]"
-                            : r.cat === "government"
-                              ? "bg-[#EAF0FB] border-[#C5D3EE] text-[#2D4F8A]"
-                              : "bg-[#E8F6EE] border-[#B9D6B2] text-[#1F7A4D]"
-                        }`}
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11.5px] font-medium flex-shrink-0 border ${chipTone[groupTone(r.cat) === "plain" ? "client" : groupTone(r.cat)]}`}
                       >
                         {r.tag}
                       </span>

@@ -230,7 +230,7 @@ export default function CardsImportModal({ onClose, onImported }: { onClose: () 
                   <select
                     value={x.category}
                     onChange={(e) => change(x.key, { category: e.target.value as CardRow["category"] })}
-                    className={`border rounded-lg px-2 py-1 text-[12.5px] ${x.category === "vendor" ? "bg-[#FFF4E5] border-[#F6D4A6]" : x.category === "government" ? "bg-[#EAF0FB] border-[#C5D3EE]" : x.category === "client" ? "bg-[#E8F6EE] border-[#B9D6B2]" : "bg-white border-[#E3E0DB]"}`}
+                    className={`border rounded-lg px-2 py-1 text-[12.5px] ${x.category === "vendor" ? "bg-[#EAF0FB] border-[#C5D3EE]" : x.category === "government" ? "bg-[#FDECEC] border-[#F3C2C2]" : x.category === "client" ? "bg-[#E8F6EE] border-[#B9D6B2]" : "bg-white border-[#E3E0DB]"}`}
                   >
                     <option value="client">Client</option>
                     <option value="vendor">Vendor</option>

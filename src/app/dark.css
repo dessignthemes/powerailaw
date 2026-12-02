@@ -177,3 +177,11 @@ html[data-theme="dark"] [role="switch"] > span { background-color: #e8e9ec !impo
 /* Dashboard Note (yellow post-it). */
 html[data-theme="dark"] .bg-\[\#F4EDCF\]{background-color:#3a3422}
 html[data-theme="dark"] .bg-\[\#FFFAE6\]{background-color:#2c2818}
+/* Contact bubbles: yellow (companies), pink (trusts & estates), red border (government). */
+html[data-theme="dark"] .bg-\[\#FFF8DB\]{background-color:#33301c}
+html[data-theme="dark"] .bg-\[\#FCE8F2\]{background-color:#36202c}
+html[data-theme="dark"] .border-\[\#EED98A\]{border-color:#5a5126}
+html[data-theme="dark"] .border-\[\#F1C2DA\]{border-color:#5a2c44}
+html[data-theme="dark"] .border-\[\#F3C2C2\]{border-color:#5a2c2f}
+html[data-theme="dark"] .text-\[\#7A5D00\]{color:#E5CC85}
+html[data-theme="dark"] .text-\[\#9D2C63\]{color:#F0A9CB}
