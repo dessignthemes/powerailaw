@@ -113,6 +113,21 @@ export async function clientCardForName(orgId: string, name: string, kind: strin
   const key = person ? normPerson(name) : normCompany(name);
   const word = key.split(" ").sort((a, b) => b.length - a.length)[0];
   if (!word || word.length < 2) return null;
+  // A co-buyer / co-seller already in Contacts but not marked as a client (e.g. made
+  // from the documents as a plain person): they're our client, so their contact card
+  // becomes (or joins) their client card. Vendors and government contacts are left alone.
+  if (!contactId) {
+    const { data: same } = await db().from("contacts").select("id, name, kind, category").eq("org_id", orgId).ilike("name", `%${word}%`).limit(200);
+    const hits = ((same ?? []) as { id: string; name: string; kind: string; category: string | null }[]).filter(
+      (x) => (person ? x.kind === "person" && samePersonLoose(normPerson(x.name), key) : x.kind !== "person" && normCompany(x.name) === key) && !["vendor", "government"].includes(x.category ?? "")
+    );
+    if (hits.length === 1) {
+      const { clientId } = await clientCardFromContact(orgId, hits[0].id);
+      // Kept as a contact too (linked to others): it now shows as a client, opening the client card.
+      await db().from("contacts").update({ category: "client" }).eq("org_id", orgId).eq("id", hits[0].id);
+      return clientId;
+    }
+  }
   const { data: cands } = await db().from("clients").select("id, name").eq("org_id", orgId).ilike("name", `%${word}%`).limit(200);
   const same = ((cands ?? []) as { id: string; name: string }[]).filter((x) => (person ? samePersonLoose(normPerson(x.name), key) : normCompany(x.name) === key));
   if (same.length === 1) return same[0].id;
