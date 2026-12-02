@@ -4,7 +4,7 @@ import ClickAway from "@/components/ClickAway";
 import { menuPanel, frameOuter, frameInner, frameTitle, pageBtnB, pageBtnOpenB } from "@/lib/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, X, ChevronDown, ChevronRight, CircleUser, Briefcase, User, Building2, Bookmark, Download, Plus, ShieldCheck, Merge, Landmark, ScrollText, Filter, Check } from "lucide-react";
+import { Search, X, ChevronDown, ChevronRight, Loader2, CircleUser, Briefcase, User, Building2, Bookmark, Download, Plus, ShieldCheck, Merge, Landmark, ScrollText, Filter, Check } from "lucide-react";
 import { GenericDropdown } from "@/components/NewTaskModal";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import { getInitials, getAvatarColor, formatUpdatedAt } from "@/components/NewClientModal";
@@ -235,10 +235,32 @@ export default function RecordsPage() {
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [rows, tab]);
 
+  // A client kept as a plain contact card opens as a full client card too (made
+  // from the contact the first time), so every client looks the same.
+  const [opening, setOpening] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  async function openAsClientCard(c: Contact) {
+    setOpening(c.id);
+    setOpenError(null);
+    try {
+      const res = await fetch(`/api/contacts/${c.id}/client-card`, { method: "POST" });
+      const d = (await res.json().catch(() => ({}))) as { clientId?: string; error?: string };
+      if (!res.ok || !d.clientId) throw new Error(d.error ?? "The client card couldn't be opened. Please try again.");
+      refreshAll();
+      router.push(`/dashboard/client-intake?card=${d.clientId}`);
+    } catch (e) {
+      setOpenError((e as Error).message);
+      setOpening(null);
+    }
+  }
   function open(r: Row) {
     if (r.kind === "matter") router.push(`/dashboard/matters/${r.id}`);
     else if (r.kind === "client") router.push(`/dashboard/client-intake?card=${r.id}`); // the full client card
-    else setEditingContact(contacts.find((c) => c.id === r.id) ?? null);
+    else {
+      const c = contacts.find((x) => x.id === r.id) ?? null;
+      if (c && c.category === "client" && (c.kind === "person" || c.kind === "company")) void openAsClientCard(c);
+      else setEditingContact(c);
+    }
   }
 
   function startAdd(kind: Kind) {
@@ -504,6 +526,7 @@ export default function RecordsPage() {
           </div>
         ) : (
           <div className={`${frameInner} p-2 flex flex-col gap-1.5`}>
+            {openError && <div className="rounded-xl bg-[#FDECEC] text-[#B42318] px-3.5 py-2 text-[13px]">{openError}</div>}
             {shown.slice(0, limit).map((r) => (
               <button
                 key={r.key}
@@ -534,7 +557,7 @@ export default function RecordsPage() {
                   {r.detail.length > 0 && <div className="text-[12.5px] text-muted truncate">{r.detail.join(" · ")}</div>}
                 </div>
                 <span className="text-[12.5px] text-muted flex-shrink-0 hidden sm:block">{r.updatedAt ? formatUpdatedAt(r.updatedAt) : ""}</span>
-                <ChevronRight size={16} strokeWidth={1.75} className="text-muted flex-shrink-0" />
+                {opening === r.id ? <Loader2 size={16} className="animate-spin text-muted flex-shrink-0" /> : <ChevronRight size={16} strokeWidth={1.75} className="text-muted flex-shrink-0" />}
               </button>
             ))}
             {shown.length > limit && (

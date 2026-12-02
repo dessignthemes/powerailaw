@@ -194,22 +194,38 @@ async function checkEmployer(orgId: string, employerId: string | null | undefine
 // and matters before the migration is run.
 export async function listContacts(): Promise<{ contacts: Contact[]; setupRequired: boolean }> {
   const orgId = await getCurrentOrgId();
-  // The database hands back 1,000 rows at a time, so read in pages (firms import thousands of cards).
+  // The database hands back 1,000 rows at a time, so read in pages (firms import
+  // thousands of cards) — all pages at once, not one after another.
+  const db = createAdminClient();
+  const { count, error: countError } = await db.from("contacts").select("id", { count: "exact", head: true }).eq("org_id", orgId);
+  if (countError) {
+    if (isMissingTable(countError)) return { contacts: [], setupRequired: true };
+    throw countError;
+  }
+  const pages = Math.min(60, Math.ceil(((count ?? 0) + 50) / 1000)) || 1; // +50: cards added meanwhile
+  const results = await Promise.all(
+    Array.from({ length: pages }, (_, i) =>
+      db
+        .from("contacts")
+        .select("*")
+        .eq("org_id", orgId)
+        .order("updated_at", { ascending: false })
+        .order("id")
+        .range(i * 1000, i * 1000 + 999)
+    )
+  );
   const all: Row[] = [];
-  for (let from = 0; from < 60000; from += 1000) {
-    const { data, error } = await createAdminClient()
-      .from("contacts")
-      .select("*")
-      .eq("org_id", orgId)
-      .order("updated_at", { ascending: false })
-      .order("id")
-      .range(from, from + 999);
+  const seen = new Set<string>();
+  for (const { data, error } of results) {
     if (error) {
       if (isMissingTable(error)) return { contacts: [], setupRequired: true };
       throw error;
     }
-    all.push(...((data ?? []) as Row[]));
-    if (!data || data.length < 1000) break;
+    for (const r of (data ?? []) as Row[]) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      all.push(r);
+    }
   }
   return { contacts: all.map(toContact), setupRequired: false };
 }

@@ -62,6 +62,7 @@ const keysOf = (g: Group) =>
       : [`${g.prefix}Names`, `${g.prefix}Email`, `${g.prefix}Phone`, `${g.prefix}Address`];
 
 import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
+import { clientCardForName } from "@/lib/contacts/toClientCard";
 export { normCompany, normPerson };
 const longestWord = (n: string) => n.split(" ").filter((w) => w.length >= 3).sort((a, b) => b.length - a.length)[0] ?? "";
 const firstPhone = (c: ContactRow) => c.phone || c.mobile || c.work_phone || c.home_phone || null;
@@ -421,6 +422,23 @@ export async function syncDetailsWithContacts(orgId: string, userId: string | nu
             // each also gets their own contact card on the matter, below.
             if (one) continue;
           }
+        }
+        // Several of our clients (e.g. two buyers): each gets a full client card,
+        // linked to the matter with their role (like the matter's Client).
+        if (ours && !one) {
+          for (const name of names.slice(0, 6)) {
+            const kind = partyKind(name);
+            const contact = kind === "person" ? await findPerson(orgId, name, null, null) : null;
+            const clientId = await clientCardForName(orgId, name, kind, contact && (contact as { category?: string | null }).category === "client" ? contact.id : null);
+            if (!clientId) continue;
+            res.matched++;
+            const { data: on } = await db().from("matter_contacts").select("id").eq("org_id", orgId).eq("matter_id", matterId).eq("client_id", clientId).limit(1);
+            if (!on?.length) {
+              const r = await db().from("matter_contacts").insert({ org_id: orgId, matter_id: matterId, client_id: clientId, role, created_by: userId });
+              if (!r.error) res.linked++;
+            }
+          }
+          continue;
         }
         for (const name of names.slice(0, 6)) {
           const kind = partyKind(name);

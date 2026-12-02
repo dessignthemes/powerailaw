@@ -34,20 +34,31 @@ export async function listClients(): Promise<Client[]> {
   const supabase = createAdminClient();
   const orgId = await getCurrentOrgId();
 
-  // Supabase returns at most 1000 rows at a time: read page by page (firms have
-  // thousands of clients, e.g. after the Cards import).
+  // Supabase returns at most 1000 rows at a time: read the pages all at once
+  // (firms have thousands of clients, e.g. after the Cards import).
+  const { count, error: countError } = await supabase.from("clients").select("id", { count: "exact", head: true }).eq("org_id", orgId);
+  if (countError) throw countError;
+  const pages = Math.min(100, Math.ceil(((count ?? 0) + 50) / 1000)) || 1;
+  const results = await Promise.all(
+    Array.from({ length: pages }, (_, i) =>
+      supabase
+        .from("clients")
+        .select("*")
+        .eq("org_id", orgId)
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(i * 1000, i * 1000 + 999)
+    )
+  );
   const rows: ClientRow[] = [];
-  for (let from = 0; from < 100_000; from += 1000) {
-    const { data, error } = await supabase
-      .from("clients")
-      .select("*")
-      .eq("org_id", orgId)
-      .order("created_at", { ascending: true })
-      .order("id", { ascending: true })
-      .range(from, from + 999);
+  const seen = new Set<string>();
+  for (const { data, error } of results) {
     if (error) throw error;
-    rows.push(...((data ?? []) as ClientRow[]));
-    if ((data ?? []).length < 1000) break;
+    for (const r of (data ?? []) as ClientRow[]) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      rows.push(r);
+    }
   }
   return rows.map(toClient);
 }
