@@ -8,6 +8,7 @@ import SecureMessages from "@/components/matters/SecureMessages";
 import ComposeEmail, { forwardBody, fwdSubject } from "@/components/mail/ComposeEmail";
 import { matterEmailSubject } from "@/lib/mail/matterSubject";
 import type { MatterDetails } from "@/lib/matters/details";
+import AiWriteTools from "@/components/mail/AiWriteTools";
 
 type Msg = {
   id: string;
@@ -395,6 +396,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
           <span className="text-[12.5px] font-semibold text-muted">Message</span>
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none resize-y" />
         </label>
+        {direction === "out" && <AiWriteTools kind="sms" text={body} onChange={setBody} />}
         {error && <div className="text-[13px] text-[#B42318]">{error}</div>}
         {/* Sign-in ran out: one click signs in with RingCentral again and comes back here. */}
         {direction !== "in" && rc?.configured && (rc.expired || /expired|connect RingCentral/i.test(error ?? "")) && (

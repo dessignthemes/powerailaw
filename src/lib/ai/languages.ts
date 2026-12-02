@@ -1,0 +1,20 @@
+// Languages offered by "Translate using AI" (shared by the server and the email / text windows).
+export const LANGUAGES = [
+  "English",
+  "Spanish",
+  "Polish",
+  "Portuguese",
+  "Russian",
+  "Ukrainian",
+  "Italian",
+  "French",
+  "German",
+  "Haitian Creole",
+  "Arabic",
+  "Hindi",
+  "Gujarati",
+  "Chinese (Simplified)",
+  "Korean",
+  "Vietnamese",
+  "Tagalog",
+];

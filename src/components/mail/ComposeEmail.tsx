@@ -8,12 +8,19 @@ import { signatureText } from "@/lib/mail/signatureHtml";
 import SignaturePreview from "@/components/mail/SignaturePreview";
 import { uploadAnyDocument, UploadError } from "@/lib/pdf/upload";
 import EmailAttachments, { ATTACH_LIMIT, type Attached } from "@/components/mail/EmailAttachments";
+import AiWriteTools from "@/components/mail/AiWriteTools";
 
 type Provider = "google" | "microsoft";
 
 // Mail-to and web compose links carry the text in the address, which browsers
 // and mail apps cut off past a few thousand characters.
 const MAX_LINK_BODY = 5000;
+
+// A forward's body: the person's note, then the forwarded email.
+function splitForwarded(body: string) {
+  const i = body.search(/\n*-{6,} Forwarded message -{6,}/);
+  return i < 0 ? { note: body, rest: "" } : { note: body.slice(0, i), rest: body.slice(i) };
+}
 
 // Write a new email or forward one. Sent straight from LawPower through the
 // person's own Outlook / Gmail (free, from their address, in their Sent folder)
@@ -229,6 +236,12 @@ export default function ComposeEmail({
               <span className="text-[12px] text-[#8A4B14]">Long message: only the first part is carried over. Paste the rest in your mail app if needed.</span>
             )}
           </label>
+          {/* The AI only rewrites the person's own note, never a forwarded email below it. */}
+          <AiWriteTools
+            kind="email"
+            text={splitForwarded(body).note}
+            onChange={(note) => setBody(note + splitForwarded(body).rest)}
+          />
           {matterId && (
             <EmailAttachments matterId={matterId} value={attached} onChange={setAttached} asLink={asLink} onAsLink={setAsLink} onUpload={(f) => void uploadFiles(f)} uploading={uploading} uploadError={uploadError} uploaded={uploaded} />
           )}
