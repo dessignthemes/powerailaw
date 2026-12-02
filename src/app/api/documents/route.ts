@@ -13,9 +13,11 @@ export const maxDuration = 60; // large files (up to 100 MB) are checked here
 // GET /api/documents?matterId=… (omit matterId for every matter you can see)
 export async function GET(request: Request) {
   try {
-    const matterId = new URL(request.url).searchParams.get("matterId");
+    const sp = new URL(request.url).searchParams;
+    const matterId = sp.get("matterId");
+    const first = Number(sp.get("first")); // ?first=20: just the most recent, for a quick first view
     const { orgId } = matterId ? await requireMatterAccess(matterId) : await requireUserOrg();
-    const documents = await listDocuments(orgId, matterId ?? undefined);
+    const documents = await listDocuments(orgId, matterId ?? undefined, Number.isInteger(first) && first > 0 ? Math.min(first, 200) : undefined);
     return NextResponse.json({ documents });
   } catch (error) {
     return errorResponse("GET /api/documents", error);

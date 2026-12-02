@@ -295,13 +295,38 @@ async function docSelect() {
   return `id, matter_id, title, created_at, updated_at, ${(await hasFolders()) ? "folder_id, " : ""}matters(title), document_versions(${fields})`;
 }
 
-export async function listDocuments(orgId: string, matterId?: string): Promise<MatterDocument[]> {
+// first: just the most recent few (the Documents page shows these at once, then loads the rest).
+export async function listDocuments(orgId: string, matterId?: string, first?: number): Promise<MatterDocument[]> {
   const supabase = createAdminClient();
-  let q = supabase.from("documents").select(await docSelect()).eq("org_id", orgId);
-  if (matterId) q = q.eq("matter_id", matterId);
-  const { data, error } = await q.order("updated_at", { ascending: false });
-  if (error) throw error;
-  return (data as unknown as DocRow[]).map(toDocument);
+  const select = await docSelect();
+  const base = () => {
+    let q = supabase.from("documents").select(select).eq("org_id", orgId);
+    if (matterId) q = q.eq("matter_id", matterId);
+    return q.order("updated_at", { ascending: false }).order("id");
+  };
+  if (first) {
+    const { data, error } = await base().limit(first);
+    if (error) throw error;
+    return (data as unknown as DocRow[]).map(toDocument);
+  }
+  // At most 1000 rows come back at a time: read all the pages at once.
+  let countQ = supabase.from("documents").select("id", { count: "exact", head: true }).eq("org_id", orgId);
+  if (matterId) countQ = countQ.eq("matter_id", matterId);
+  const { count, error: countError } = await countQ;
+  if (countError) throw countError;
+  const pages = Math.min(100, Math.ceil(((count ?? 0) + 20) / 1000)) || 1;
+  const results = await Promise.all(Array.from({ length: pages }, (_, i) => base().range(i * 1000, i * 1000 + 999)));
+  const out: MatterDocument[] = [];
+  const seen = new Set<string>();
+  for (const { data, error } of results) {
+    if (error) throw error;
+    for (const r of data as unknown as DocRow[]) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      out.push(toDocument(r));
+    }
+  }
+  return out;
 }
 
 export async function getDocument(orgId: string, documentId: string): Promise<MatterDocument> {

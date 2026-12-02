@@ -294,8 +294,11 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
   const versionInput = useRef<HTMLInputElement>(null);
   const versionTarget = useRef<Doc | null>(null);
 
-  const fetchDocs = useCallback(async (): Promise<Doc[]> => {
-    const qs = matterId ? `?matterId=${encodeURIComponent(matterId)}` : "";
+  const fetchDocs = useCallback(async (first?: number): Promise<Doc[]> => {
+    const p = new URLSearchParams();
+    if (matterId) p.set("matterId", matterId);
+    if (first) p.set("first", String(first));
+    const qs = p.toString() ? `?${p}` : "";
     const res = await fetch(`/api/documents${qs}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data?.error ?? "Couldn't load documents.");
@@ -314,16 +317,31 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
     [fetchDocs]
   );
 
+  // The 20 most recent first (shown straight away), then all of them in the background.
+  const [allIn, setAllIn] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    let full = false;
+    fetchDocs(20)
+      .then((d) => {
+        if (cancelled || full) return;
+        setDocs(d);
+        setLoading(false);
+      })
+      .catch(() => {});
     fetchDocs()
       .then((d) => {
         if (cancelled) return;
+        full = true;
         setDocs(d);
         setError(null);
       })
       .catch((e: Error) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoading(false));
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+        setAllIn(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -437,7 +455,7 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
         <>
           <div className="flex items-center justify-between mb-1">
             <h1 className="text-[28px] font-semibold">
-              Documents <span className="text-muted font-normal text-[18px]">/ {loading ? "–" : docs.length}</span>
+              Documents <span className="text-muted font-normal text-[18px]">/ {loading || !allIn ? "…" : docs.length}</span>
             </h1>
             {addButton}
           </div>
@@ -542,12 +560,14 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
                   </button>
                 </span>
               ))}
-              {!loading && <span className="text-muted ml-1">· {shown.length}</span>}
+              {!loading && allIn && <span className="text-muted ml-1">· {shown.length}</span>}
+              {!loading && !allIn && <Loader2 size={12} className="animate-spin text-muted ml-1.5 inline" aria-label="Loading the rest" />}
             </span>
           ) : (
             <span className={frameTitle}>
               <FileText size={15} strokeWidth={1.75} />
-              Documents{loading ? "" : ` · ${shown.length}`}
+              Documents{loading || !allIn ? "" : ` · ${shown.length}`}
+              {!loading && !allIn && <Loader2 size={12} className="animate-spin text-muted ml-1.5 inline" aria-label="Loading the rest" />}
             </span>
           )}
         </div>
