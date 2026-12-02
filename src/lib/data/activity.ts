@@ -98,8 +98,11 @@ export async function activity(orgId: string, me: { id: string; email: string | 
           documentId: d.id,
         });
 
-  // Time logged.
+  // Time logged (time approved from an activity shows on that activity instead; migration 0079).
+  const sq = db().from("time_suggestions").select("time_entry_id").eq("org_id", orgId).not("time_entry_id", "is", null);
+  const fromActivity = new Set((((await (mid ? sq.eq("matter_id", mid) : sq)).data ?? []) as { time_entry_id: string }[]).map((x) => x.time_entry_id));
   for (const e of (timeR.data ?? []) as { id: string; user_id: string; minutes: number; description: string; matter_id: string | null; created_at: string }[]) {
+    if (fromActivity.has(e.id)) continue;
     const h = e.minutes >= 60 ? `${(e.minutes / 60).toFixed(1).replace(/\.0$/, "")} h` : `${e.minutes} min`;
     push({ id: `time:${e.id}`, at: e.created_at, kind: "time", verb: `Logged ${h}`, subject: e.description || "time", actorId: e.user_id, matterId: e.matter_id });
   }
