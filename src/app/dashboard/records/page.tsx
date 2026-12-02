@@ -10,6 +10,7 @@ import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import { getInitials, getAvatarColor, formatUpdatedAt } from "@/components/NewClientModal";
 import NewMatterModal from "@/components/NewMatterModal";
 import ContactModal from "@/components/records/ContactModal";
+import OpenContactCard from "@/components/contactCard/OpenContactCard";
 import ImportContactsModal, { type ImportSource } from "@/components/records/ImportContactsModal";
 import CardsImportModal from "@/components/records/CardsImportModal";
 import RunConflictModal from "@/components/conflicts/RunConflictModal";
@@ -294,28 +295,6 @@ export default function RecordsPage() {
     const saved: Contact = d.contact;
     setContacts((list) => (id ? list.map((c) => (c.id === id ? saved : c)) : [saved, ...list]));
     setAdding(null);
-    setEditingContact(null);
-  }
-
-  // A company's People list: put someone at the company (or take them off), or add a new person there.
-  async function setEmployer(person: Contact | { name: string }, employerId: string | null) {
-    const company = employerId ? contacts.find((c) => c.id === employerId) : null;
-    const isNew = !("id" in person);
-    const input = isNew
-      ? { kind: "person", name: person.name, role: "", company: company?.name ?? "", email: null, phone: null, address: null, notes: "", clientId: null, matterId: null, employerId, category: company?.category || undefined, vendorType: company?.vendorType || undefined }
-      : { ...person, employerId, company: company?.name ?? (employerId ? person.company : ""), ...(company && (company.category === "vendor" || company.category === "government") && !person.category ? { category: company.category, vendorType: company.vendorType } : {}) };
-    const d = await fetch(isNew ? "/api/contacts" : `/api/contacts/${(person as Contact).id}`, {
-      method: isNew ? "POST" : "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    }).then(readJson);
-    const saved: Contact = d.contact;
-    setContacts((list) => (isNew ? [saved, ...list] : list.map((c) => (c.id === saved.id ? saved : c))));
-  }
-
-  async function deleteContact(id: string) {
-    await fetch(`/api/contacts/${id}`, { method: "DELETE" }).then(readJson);
-    setContacts((list) => list.filter((c) => c.id !== id));
     setEditingContact(null);
   }
 
@@ -631,22 +610,8 @@ export default function RecordsPage() {
           }}
         />
       )}
-      {editingContact && (
-        <ContactModal
-          contact={editingContact}
-          key={editingContact.id}
-          initialKind={editingContact.kind}
-          clients={clients}
-          matters={matters}
-          companies={companyList}
-          allContacts={contacts}
-          onOpenContact={(c) => setEditingContact(c)}
-          onSetEmployer={setEmployer}
-          onClose={() => setEditingContact(null)}
-          onSave={(input) => saveContact(input, editingContact.id)}
-          onDelete={() => deleteContact(editingContact.id)}
-        />
-      )}
+      {/* Every contact opens in the full card: clients in their client card, everyone else in the same card as a contact. */}
+      {editingContact && <OpenContactCard key={editingContact.id} contact={editingContact} onClientCard={(c) => void openAsClientCard(c)} />}
     </div>
   );
 }
