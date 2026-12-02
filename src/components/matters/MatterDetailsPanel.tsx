@@ -1,13 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, ClipboardList, Loader2, Sparkles, FileSearch, Contact, CheckCircle2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardList, Loader2, Sparkles, FileSearch, Contact, CheckCircle2, Plus, X, Split } from "lucide-react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
 import type { Contact as ContactCard } from "@/lib/records/contactTypes";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
-import { layoutFor, estimateToClose, money, REFERRAL_TYPES, type DetailField, type MatterDetails } from "@/lib/matters/details";
+import {
+  layoutFor,
+  estimateToClose,
+  money,
+  REFERRAL_TYPES,
+  MAX_PARTIES,
+  PARTY_RELATIONS,
+  VESTING_OPTIONS,
+  VESTING_KEY,
+  partyCount,
+  partyPeople,
+  partyPrefix,
+  extraFields,
+  splitChanges,
+  splitPartyNames,
+  type DetailField,
+  type MatterDetails,
+  type PartySide,
+} from "@/lib/matters/details";
 import type { Matter } from "@/components/NewMatterModal";
 import type { KeyDatesApi } from "@/components/matters/KeyDatesCard";
 
@@ -209,6 +227,132 @@ export default function MatterDetailsPanel({ matter, keyDates, wide = false }: {
 
   const filled = details ? Object.keys(details).length : 0;
 
+  // One field row (the label can be changed, e.g. "Buyer 1" once there are two buyers).
+  const row = (f: DetailField, d: MatterDetails, hint?: string) => (
+    <FieldRow
+      key={f.key}
+      field={f}
+      value={d[f.key]}
+      hint={hint}
+      onSave={(v) => void save(f.key, v)}
+      suggest={suggestFor(f.key)}
+      links={d[f.key] ? linksFor(d[f.key].value, f, known) : null}
+      onPick={(c, current) => pick(f, c, current)}
+    />
+  );
+
+  // Buyer 2, 3… / Seller 2, 3…: empty cards just added (not saved until something is typed).
+  const [added, setAdded] = useState<Record<PartySide, number>>({ buyer: 1, seller: 1 });
+  function removeParty(d: MatterDetails, side: PartySide, n: number, shown: number) {
+    const who = d[`${partyPrefix(side, n)}Names`]?.value;
+    if (who && !confirm(`Remove ${who} from this matter's ${side === "buyer" ? "buyers" : "sellers"}?`)) return;
+    // The ones after it move up a number (Buyer 4 becomes Buyer 3…).
+    const values: Record<string, string> = {};
+    for (let i = n; i <= MAX_PARTIES; i++) {
+      const to = extraFields(partyPrefix(side, i));
+      const from = i < MAX_PARTIES ? extraFields(partyPrefix(side, i + 1)) : null;
+      to.forEach((k, j) => {
+        const v = from ? d[from[j]]?.value ?? "" : "";
+        if (v !== (d[k]?.value ?? "")) values[k] = v;
+      });
+    }
+    setAdded((a) => ({ ...a, [side]: Math.max(1, shown - 1) }));
+    if (Object.keys(values).length) void saveMany(values);
+  }
+  function partyExtras(side: PartySide, d: MatterDetails) {
+    const word = side === "buyer" ? "Buyer" : "Seller";
+    const shown = Math.max(partyCount(d, side), added[side]);
+    const split = splitChanges(d, side);
+    const splitCount = Object.keys(split).length ? splitPartyNames(d[`${side}Names`]?.value ?? "").length : 0;
+    const people = partyPeople(d, side);
+    return (
+      <>
+        {splitCount > 0 && (
+          <button
+            type="button"
+            onClick={() => void saveMany(split)}
+            title={`Give each person in the ${word} box their own ${word.toLowerCase()} card, with their own email and phone`}
+            className="self-start ml-[126px] flex items-center gap-1.5 bg-chip hover:bg-btn px-2.5 py-1 rounded-full text-[12px] font-medium transition-colors"
+          >
+            <Split size={12} strokeWidth={1.75} /> Split into {splitCount} {word.toLowerCase()}s
+          </button>
+        )}
+        {Array.from({ length: shown - 1 }, (_, i) => i + 2).map((n) => {
+          const p = partyPrefix(side, n);
+          const [namesKey, emailKey, phoneKey, addressKey, relKey] = extraFields(p);
+          const firstAddress = d[`${side}Address`]?.value ?? "";
+          const same = !!firstAddress && (d[addressKey]?.value ?? "") === firstAddress;
+          return (
+            <div key={p} className="mt-2 rounded-xl border border-line bg-[#FAFAF9] p-3 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold">
+                  {word} {n}
+                </span>
+                <button type="button" onClick={() => removeParty(d, side, n, shown)} title={`Remove ${word} ${n}`} aria-label={`Remove ${word} ${n}`} className="text-muted hover:text-ink">
+                  <X size={14} />
+                </button>
+              </div>
+              {row({ key: namesKey, label: "Name", kind: "names", placeholder: "Full name" }, d)}
+              {row({ key: emailKey, label: "Email", kind: "email" }, d)}
+              {row({ key: phoneKey, label: "Phone", kind: "phone" }, d)}
+              {row({ key: addressKey, label: "Current address" }, d)}
+              {firstAddress && (
+                <label className="ml-[126px] flex items-center gap-1.5 text-[12px] text-muted cursor-pointer select-none">
+                  <input type="checkbox" checked={same} onChange={(e) => void save(addressKey, e.target.checked ? firstAddress : "")} />
+                  Same address as {word} 1
+                </label>
+              )}
+              <label className="grid grid-cols-[118px_1fr] items-center gap-2">
+                <span className="text-[12px] text-muted truncate">Relationship to {word} 1</span>
+                <select
+                  value={d[relKey]?.value ?? ""}
+                  onChange={(e) => void save(relKey, e.target.value)}
+                  className="w-full min-w-0 bg-white border border-line rounded-lg px-2 py-1.5 text-[13px] outline-none"
+                >
+                  <option value="">Choose…</option>
+                  {PARTY_RELATIONS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          );
+        })}
+        {shown < MAX_PARTIES && (
+          <button
+            type="button"
+            onClick={() => setAdded((a) => ({ ...a, [side]: shown + 1 }))}
+            className="self-start mt-1 flex items-center gap-1.5 bg-chip hover:bg-btn px-2.5 py-1 rounded-full text-[12px] font-medium transition-colors"
+          >
+            <Plus size={12} strokeWidth={2} /> Add another {word.toLowerCase()}
+          </button>
+        )}
+        {/* How co-buyers take title: matters for the deed, above all when they aren't married. */}
+        {side === "buyer" && (people.length > 1 || shown > 1) && (
+          <label className="mt-2 grid grid-cols-[118px_1fr] items-center gap-2">
+            <span className="text-[12px] text-muted truncate" title="How will they take title">
+              How will they take title
+            </span>
+            <select
+              value={d[VESTING_KEY]?.value ?? ""}
+              onChange={(e) => void save(VESTING_KEY, e.target.value)}
+              className="w-full min-w-0 bg-white border border-line rounded-lg px-2 py-1.5 text-[13px] outline-none"
+            >
+              <option value="">Choose…</option>
+              {VESTING_OPTIONS.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="rounded-2xl overflow-hidden border border-line">
       <div className="flex flex-wrap items-center gap-2 bg-card-alt px-4 py-3">
@@ -291,27 +435,22 @@ export default function MatterDetailsPanel({ matter, keyDates, wide = false }: {
                 </button>
                 {!isCollapsed && (
                   <div className={wide ? "pb-3 flex flex-col gap-1.5" : "px-4 pb-3 flex flex-col gap-1.5"}>
-                    {sec.fields.map((f) => (
-                      <FieldRow
-                        key={f.key}
-                        field={f}
-                        value={details[f.key]}
-                        hint={
-                          f.key === "amountToClose" && !details[f.key]
-                            ? (() => {
-                                const est = estimateToClose(details);
-                                return est ? `≈ ${est} (price − deposits − mortgage, before closing costs)` : undefined;
-                              })()
-                            : f.key === "mortgageAmount" && cash && !details[f.key]
-                              ? "None: cash deal"
-                              : undefined
-                        }
-                        onSave={(v) => void save(f.key, v)}
-                        suggest={suggestFor(f.key)}
-                        links={details[f.key] ? linksFor(details[f.key].value, f, known) : null}
-                        onPick={(c, current) => pick(f, c, current)}
-                      />
-                    ))}
+                    {sec.fields.map((f) => {
+                      const side = sec.id === "buyer" || sec.id === "seller" ? (sec.id as PartySide) : null;
+                      // "Buyer 1" once there's a Buyer 2.
+                      const field = side && f.key === `${side}Names` && Math.max(partyCount(details, side), added[side]) > 1 ? { ...f, label: `${f.label} 1` } : f;
+                      const hint =
+                        f.key === "amountToClose" && !details[f.key]
+                          ? (() => {
+                              const est = estimateToClose(details);
+                              return est ? `≈ ${est} (price − deposits − mortgage, before closing costs)` : undefined;
+                            })()
+                          : f.key === "mortgageAmount" && cash && !details[f.key]
+                            ? "None: cash deal"
+                            : undefined;
+                      return row(field, details, hint);
+                    })}
+                    {(sec.id === "buyer" || sec.id === "seller") && partyExtras(sec.id as PartySide, details)}
                   </div>
                 )}
               </div>

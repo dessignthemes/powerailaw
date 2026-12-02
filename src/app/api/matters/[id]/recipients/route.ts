@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUserOrg } from "@/lib/data/documents";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listMatterContacts } from "@/lib/data/matterContacts";
-import { cleanDetails } from "@/lib/matters/details";
+import { cleanDetails, partyPrefix, MAX_PARTIES } from "@/lib/matters/details";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +48,10 @@ export async function GET(_r: Request, { params }: { params: Promise<{ id: strin
       ["sellerAttorneyName", "sellerAttorneyEmail", "Seller's attorney"],
       ["otherAttorneyName", "otherAttorneyEmail", "Other side's attorney"],
       ["referralName", "referralEmail", "Referred by"],
+      // Buyer 2, 3… and Seller 2, 3…, each with their own email.
+      ...(["buyer", "seller"] as const).flatMap((side) =>
+        Array.from({ length: MAX_PARTIES - 1 }, (_, i): [string, string, string] => [`${partyPrefix(side, i + 2)}Names`, `${partyPrefix(side, i + 2)}Email`, side === "buyer" ? "Buyer" : "Seller"])
+      ),
     ];
     for (const [n, e, role] of pairs) add(matter, d[n]?.value ?? "", d[e]?.value, role);
 
