@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import MoreIntegrations, { AlreadyConnected, type MailConn } from "@/components/settings/MoreIntegrations";
 import { ContactSupportForm } from "@/components/ContactSupportModal";
 import { SUPPORT_EMAIL } from "@/components/LegalPage";
+import BillingSchedule from "@/components/billing/BillingSchedule";
 import {
   Settings,
   Shield,
@@ -511,10 +512,6 @@ export default function IntegrationsModal({
 
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
 
-  const [standardRate, setStandardRate] = useState<string | null>(null);
-  const [currency, setCurrency] = useState("USD");
-  const [billAt, setBillAt] = useState("The firm default rate");
-  const [lawyerRate, setLawyerRate] = useState<string | null>(null);
   const [promptIdleTimer, setPromptIdleTimer] = useState(true);
   const [warnLongTimer, setWarnLongTimer] = useState(true);
   const [roundDurations, setRoundDurations] = useState(true);
@@ -941,72 +938,11 @@ export default function IntegrationsModal({
               <>
                 <h2 className="text-[26px] font-semibold mt-3 mb-1.5">Time tracking</h2>
                 <p className="text-[14px] text-muted mb-8">
-                  Idle detection, rounding, and non-billable defaults for everyone in this org.
+                  The firm&apos;s billing schedule (hourly rates and flat fees), plus timer settings for everyone in this org.
                 </p>
 
-                <div className="mb-2">
-                  <div className="text-[14.5px] font-semibold mb-2">Standard hourly rate</div>
-                  <div className="flex items-center gap-3">
-                    <RateStepperField
-                      value={standardRate}
-                      onChange={setStandardRate}
-                      placeholder="No default"
-                      className="flex-1 max-w-[420px]"
-                    />
-                    <div className="relative">
-                      <select
-                        value={currency}
-                        onChange={(e) => setCurrency(e.target.value)}
-                        className="bg-white border border-line rounded-xl pl-3.5 pr-8 py-2.5 text-[14px] outline-none appearance-none"
-                      >
-                        {["USD", "CAD", "GBP", "EUR", "AUD"].map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <p className="text-[12.5px] text-muted mt-2.5">
-                    Applied when a matter has no custom rate. Leave empty for no default.
-                  </p>
-                </div>
-
-                <div className="mt-7 mb-2">
-                  <div className="text-[14.5px] font-semibold mb-2">Bill at</div>
-                  <select
-                    value={billAt}
-                    onChange={(e) => setBillAt(e.target.value)}
-                    className="w-full bg-white border border-line rounded-xl px-3.5 py-2.5 text-[14px] outline-none appearance-none"
-                  >
-                    <option>The firm default rate</option>
-                    <option>Each lawyer&apos;s individual rate</option>
-                  </select>
-                  <p className="text-[12.5px] text-muted mt-2.5">
-                    A rate set on a matter always wins, in either mode. Switching this does not
-                    reprice time that has already been logged.
-                  </p>
-                </div>
-
-                <div className="mt-7 mb-2">
-                  <div className="text-[14.5px] font-semibold mb-1.5">Rates by lawyer</div>
-                  <p className="text-[13.5px] text-muted mb-4 max-w-[640px]">
-                    {billAt === "The firm default rate"
-                      ? "The firm currently bills at its default rate, so these are kept on file but not applied. Switch the billing mode above to use them."
-                      : "The firm bills at each lawyer's individual rate. Set a custom rate below, or leave it on firm default."}
-                  </p>
-                  <div className="flex items-center justify-between gap-4 py-1">
-                    <span className="text-[13.5px] text-muted">
-                      {lawyerRate ? meEmail ?? "Your rate" : "No rate set — bills at no rate"}
-                    </span>
-                    <RateStepperField
-                      value={lawyerRate}
-                      onChange={setLawyerRate}
-                      placeholder="Firm default"
-                      className="w-[170px] flex-shrink-0"
-                    />
-                  </div>
-                </div>
+                {/* Each person's hourly rate, the firm default and the flat-fee services (saved; migration 0080). */}
+                <BillingSchedule />
 
                 <div className="mt-8 flex flex-col divide-y divide-line border-t border-line">
                   <div className="flex items-center justify-between gap-4 py-4">
