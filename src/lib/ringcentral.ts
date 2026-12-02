@@ -154,6 +154,45 @@ export async function sendSms(userId: string, to: string, text: string) {
     if (!from) throw new RingCentralError(409, "Your RingCentral user has no number that can send texts. Ask your RingCentral admin to turn on SMS for your number.");
     await db().from("ringcentral_connections").update({ from_number: from }).eq("user_id", userId);
   }
-  await api(token, "/restapi/v1.0/account/~/extension/~/sms", { method: "POST", body: JSON.stringify({ from: { phoneNumber: from }, to: [{ phoneNumber: num }], text: text.slice(0, 1000) }) });
-  return { from, to: num };
+  const sent = await api<RcMessage>(token, "/restapi/v1.0/account/~/extension/~/sms", { method: "POST", body: JSON.stringify({ from: { phoneNumber: from }, to: [{ phoneNumber: num }], text: text.slice(0, 1000) }) });
+  const delivery = await checkDelivery(token, sent);
+  return { from, to: num, ...delivery };
+}
+
+// ---- Delivery check: RingCentral accepts a text first and only later knows whether it arrived.
+type RcMessage = { id?: string | number; messageStatus?: string; errorCode?: string; deliveryErrorCode?: string; smsDeliveryTime?: string };
+
+const FAILED = new Set(["DeliveryFailed", "SendingFailed"]);
+
+// RingCentral's error codes → plain English. Unknown codes fall back to a general reason.
+export function failureReason(code?: string | null): string {
+  const c = (code ?? "").toUpperCase();
+  if (/-430$|-432$|10DLC|TCR/.test(c))
+    return "The text wasn't delivered: your RingCentral number isn't registered for business texting (10DLC) yet. Your RingCentral admin needs to finish the registration, then texts will go through.";
+  if (/-431$/.test(c)) return "The text wasn't delivered: your RingCentral toll-free number isn't verified for texting yet. Ask your RingCentral admin to complete toll-free verification.";
+  if (/-413$|OPT|STOP/.test(c)) return "The text wasn't delivered: this person has replied STOP to texts from your number. They need to text START back before you can text them.";
+  if (/-411$|-412$|-400$/.test(c)) return "The text wasn't delivered: the phone number may be wrong, a landline, or unable to receive texts. Check the number and try again.";
+  if (/-470$|-471$|SPAM|FILTER/.test(c)) return "The text wasn't delivered: the mobile carrier blocked it as possible spam. Try rewording it (avoid links and shortened URLs) or call the person.";
+  return `The text wasn't delivered. RingCentral reported a delivery failure${code ? ` (code ${code})` : ""}. If this keeps happening, your number may not be registered for business texting (10DLC) yet.`;
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Ask RingCentral's message store a few times (about 12 seconds in all) whether the text arrived.
+async function checkDelivery(token: string, first: RcMessage): Promise<{ status: "delivered" | "sent" | "failed"; reason?: string }> {
+  let m = first;
+  const done = (x: RcMessage) => x.messageStatus === "Delivered" || FAILED.has(x.messageStatus ?? "");
+  if (!done(m) && m.id != null) {
+    for (const ms of [1500, 2000, 2500, 3000, 3000]) {
+      await wait(ms);
+      try {
+        m = await api<RcMessage>(token, `/restapi/v1.0/account/~/extension/~/message-store/${encodeURIComponent(String(m.id))}`);
+      } catch {
+        break; // Couldn't ask: treat as sent, not confirmed.
+      }
+      if (done(m)) break;
+    }
+  }
+  if (FAILED.has(m.messageStatus ?? "")) return { status: "failed", reason: failureReason(m.errorCode ?? m.deliveryErrorCode) };
+  return { status: m.messageStatus === "Delivered" ? "delivered" : "sent" };
 }

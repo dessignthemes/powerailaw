@@ -412,7 +412,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
             </button>
           ) : rc?.connected ? (
             <button onClick={() => void sendRc()} disabled={busy || !phone.trim()} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} Send with RingCentral
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} {busy ? "Sending, checking delivery…" : "Send with RingCentral"}
             </button>
           ) : rc?.configured ? (
             <a href="/api/ringcentral/connect" className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover px-4 py-2 rounded-full text-[13.5px] font-medium">
@@ -433,7 +433,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
           {direction === "in"
             ? "Saves a text you received to this matter."
             : rc?.connected
-              ? `Sent from your RingCentral number${rc.fromNumber ? ` (${rc.fromNumber})` : ""} and saved to this matter.`
+              ? `Sent from your RingCentral number${rc.fromNumber ? ` (${rc.fromNumber})` : ""}. LawPower checks it was delivered, then saves it to this matter.`
               : rc?.configured
                 ? "Sign in with RingCentral once, then texts go out from your RingCentral number and are saved here."
                 : "RingCentral isn't connected to LawPower yet: copy the text, paste it in RingCentral (it opens in a new tab), then click Save to matter."}
