@@ -1,4 +1,5 @@
 "use client";
+import ClientRelated from "@/components/clientCard/ClientRelated";
 import { pageBtnB } from "@/lib/ui";
 
 import { useConflictCheck, ConflictRunButton, ConflictResultBar } from "@/components/conflicts/ConflictStrip";
@@ -24,7 +25,7 @@ import {
   genderForTitle,
 } from "@/lib/clients/card";
 
-type Section = "person" | "contact" | "intake" | "details" | "address" | "notes" | "documents" | "mailings" | "matters" | "portal";
+type Section = "person" | "contact" | "related" | "intake" | "details" | "address" | "notes" | "documents" | "mailings" | "matters" | "portal";
 
 const input = "w-full border border-line rounded-lg px-3 py-2 text-[14px] bg-white outline-none focus:border-ink placeholder:text-muted/70";
 const smallSelect = "border border-line rounded-lg px-2.5 py-2 text-[13.5px] bg-white outline-none focus:border-ink";
@@ -321,6 +322,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
     ["details", "Details"],
     ["address", "Address"],
     ["notes", "Notes & Other"],
+    ["related", "Related people"],
     ["documents", "Documents"],
     ["mailings", "Mailings"],
     ["matters", "Matters"],
@@ -522,6 +524,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
           {section === "person" && cardType === "person" && <PersonView person={person} setPerson={setPerson} photo={profile.photo} setPhoto={(ph) => setP((p) => ({ ...p, photo: ph }))} />}
           {section === "person" && cardType === "company" && <CompanyView profile={profile} setP={setP} photo={profile.photo} setPhoto={(ph) => setP((p) => ({ ...p, photo: ph }))} />}
           {section === "contact" && cardId && contactPanel?.(name)}
+          {section === "related" && cardId && <ClientRelated clientId={cardId} name={name} isPerson={cardType === "person"} />}
           {section === "intake" && <IntakeView profile={profile} setP={setP} cardType={cardType} />}
           {section === "details" && <DetailsView cardType={cardType} profile={profile} setP={setP} person={person} setPerson={setPerson} auto={letter} />}
           {section === "address" && <AddressView profile={profile} setP={setP} />}
@@ -592,7 +595,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
   );
 }
 
-// ── Sections ──────────────────────────────────────────────────────────────
+// ── Sections ──────────────────────────────────────────────────────────────────────
 
 function PhotoBox({ photo, setPhoto }: { photo: string | null; setPhoto: (p: string | null) => void }) {
   const ref = useRef<HTMLInputElement>(null);

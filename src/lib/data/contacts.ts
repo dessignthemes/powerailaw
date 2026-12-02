@@ -190,6 +190,10 @@ async function checkEmployer(orgId: string, employerId: string | null | undefine
   if (!data || (data as { kind: string }).kind !== "company") throw new ContactInputError("Pick a company for “Works at”.");
 }
 
+// A client card's own place in Contacts (kept for its related people, see
+// twinContact): the client card itself stands for it in lists.
+const notTwin = (c: Contact) => !(c.clientId && c.category === "client");
+
 // Returns setupRequired instead of failing, so Records still shows clients
 // and matters before the migration is run.
 export async function listContacts(first?: number): Promise<{ contacts: Contact[]; setupRequired: boolean; partial?: boolean }> {
@@ -201,7 +205,7 @@ export async function listContacts(first?: number): Promise<{ contacts: Contact[
       if (isMissingTable(error)) return { contacts: [], setupRequired: true };
       throw error;
     }
-    return { contacts: ((data ?? []) as Row[]).map(toContact), setupRequired: false, partial: true };
+    return { contacts: ((data ?? []) as Row[]).map(toContact).filter(notTwin), setupRequired: false, partial: true };
   }
   // The database hands back 1,000 rows at a time, so read in pages (firms import
   // thousands of cards) — all pages at once, not one after another.
@@ -236,7 +240,7 @@ export async function listContacts(first?: number): Promise<{ contacts: Contact[
       all.push(r);
     }
   }
-  return { contacts: all.map(toContact), setupRequired: false };
+  return { contacts: all.map(toContact).filter(notTwin), setupRequired: false };
 }
 
 export async function createContact(input: ContactInput | unknown): Promise<Contact> {
