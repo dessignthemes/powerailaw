@@ -4,9 +4,11 @@ import { contactError } from "./errors";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+// GET (all contacts) or GET ?first=50 (just the most recent, for a quick first view).
+export async function GET(request: Request) {
   try {
-    return NextResponse.json(await listContacts());
+    const first = Number(new URL(request.url).searchParams.get("first"));
+    return NextResponse.json(await listContacts(Number.isInteger(first) && first > 0 ? Math.min(first, 500) : undefined));
   } catch (error) {
     return contactError("GET /api/contacts", error);
   }

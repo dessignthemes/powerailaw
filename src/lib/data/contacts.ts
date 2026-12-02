@@ -192,8 +192,17 @@ async function checkEmployer(orgId: string, employerId: string | null | undefine
 
 // Returns setupRequired instead of failing, so Records still shows clients
 // and matters before the migration is run.
-export async function listContacts(): Promise<{ contacts: Contact[]; setupRequired: boolean }> {
+export async function listContacts(first?: number): Promise<{ contacts: Contact[]; setupRequired: boolean; partial?: boolean }> {
   const orgId = await getCurrentOrgId();
+  // Just the most recent few (the Contacts page shows these at once, then loads the rest).
+  if (first) {
+    const { data, error } = await createAdminClient().from("contacts").select("*").eq("org_id", orgId).order("updated_at", { ascending: false }).order("id").limit(first);
+    if (error) {
+      if (isMissingTable(error)) return { contacts: [], setupRequired: true };
+      throw error;
+    }
+    return { contacts: ((data ?? []) as Row[]).map(toContact), setupRequired: false, partial: true };
+  }
   // The database hands back 1,000 rows at a time, so read in pages (firms import
   // thousands of cards) — all pages at once, not one after another.
   const db = createAdminClient();

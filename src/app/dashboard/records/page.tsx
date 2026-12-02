@@ -98,12 +98,26 @@ export default function RecordsPage() {
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [limit, setLimit] = useState(PAGE);
 
+  // The 50 most recent contacts first (shown straight away), then everyone in the background.
+  const [allContactsIn, setAllContactsIn] = useState(false);
   useEffect(() => {
     let cancelled = false;
+    let full = false;
+    fetch("/api/contacts?first=50")
+      .then(readJson)
+      .then((d) => {
+        if (cancelled || full) return;
+        setContacts(d.contacts ?? []);
+        setSetupRequired(!!d.setupRequired);
+        setContactsLoaded(true);
+      })
+      .catch(() => {});
     fetch("/api/contacts")
       .then(readJson)
       .then((d) => {
         if (cancelled) return;
+        full = true;
+        setAllContactsIn(true);
         setContacts(d.contacts ?? []);
         setSetupRequired(!!d.setupRequired);
         // ?contact=<id> (e.g. a name clicked on a matter's Contacts card) opens that contact, once.
@@ -129,7 +143,9 @@ export default function RecordsPage() {
       .catch(() => {});
   }, []);
 
-  const loaded = clientsLoaded && mattersLoaded && contactsLoaded;
+  // Shown as soon as the first contacts are in; clients and the rest keep arriving.
+  const loaded = contactsLoaded;
+  const complete = allContactsIn && clientsLoaded && mattersLoaded;
   const companyList = useMemo(
     () => contacts.filter((c) => c.kind === "company").map((c) => ({ id: c.id, name: c.name, category: c.category })).sort((a, b) => a.name.localeCompare(b.name)),
     [contacts],
@@ -308,7 +324,7 @@ export default function RecordsPage() {
       <div className="flex items-center justify-between mb-1">
         <div className="flex items-center gap-5 flex-wrap min-w-0">
           <h1 className="text-[28px] font-semibold whitespace-nowrap">
-            Contacts <span className="text-muted font-normal text-[18px]">/ {loaded ? counts.all : "–"}</span>
+            Contacts <span className="text-muted font-normal text-[18px]">/ {complete ? counts.all : "…"}</span>
           </h1>
           {/* Search right next to the title, so it's easy to find. */}
           <div className="relative w-[320px] max-w-full flex-shrink-0 bg-[#F3F2F0] border border-[#E8E6E2] rounded-full p-1 ">
@@ -397,7 +413,11 @@ export default function RecordsPage() {
         </div>
       </div>
       <p className="text-[14.5px] text-muted mb-6">
-        {loaded
+        {loaded && !complete ? (
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 size={13} className="animate-spin" /> Showing the most recent; loading everyone else in the background…
+          </span>
+        ) : loaded
           ? `${plural(counts.all, "contact", "contacts")} — ${plural(counts.client, "client", "clients")}, ${plural(counts.matter, "matter", "matters")}, ${plural(
               counts.person,
               "person",
@@ -418,7 +438,7 @@ export default function RecordsPage() {
               }}
               className={tab === t.key ? pageBtnOpenB : pageBtnB}
             >
-              {t.label} <span className={tab === t.key ? "text-ink/60" : "text-muted font-normal"}>{loaded ? counts[t.key] : ""}</span>
+              {t.label} <span className={tab === t.key ? "text-ink/60" : "text-muted font-normal"}>{complete ? counts[t.key] : ""}</span>
             </button>
           ))}
         </div>
@@ -493,7 +513,7 @@ export default function RecordsPage() {
             <Bookmark size={15} strokeWidth={1.75} />
             {tab === "all" ? "All contacts" : TABS.find((t) => t.key === tab)?.label}
             {typeFilter ? ` · ${typeFilter}` : ""}
-            {loaded ? ` · ${shown.length.toLocaleString()}` : ""}
+            {complete ? ` · ${shown.length.toLocaleString()}` : ""}
           </span>
         </div>
         {!loaded ? (
