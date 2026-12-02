@@ -24,7 +24,7 @@ import {
   genderForTitle,
 } from "@/lib/clients/card";
 
-type Section = "person" | "intake" | "details" | "address" | "notes" | "documents" | "mailings" | "matters" | "portal";
+type Section = "person" | "contact" | "intake" | "details" | "address" | "notes" | "documents" | "mailings" | "matters" | "portal";
 
 const input = "w-full border border-line rounded-lg px-3 py-2 text-[14px] bg-white outline-none focus:border-ink placeholder:text-muted/70";
 const smallSelect = "border border-line rounded-lg px-2.5 py-2 text-[13.5px] bg-white outline-none focus:border-ink";
@@ -100,7 +100,13 @@ async function shrinkPhoto(file: File) {
   return c.toDataURL("image/jpeg", 0.85);
 }
 
-export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = null }: { id: string | null; onClose: () => void; onSaved: (id: string) => void; importLeadId?: string | null }) {
+// mode "contact": the same card for a contact who isn't a client (realtor, attorney,
+// title officer, the other side…): saved to Contacts, without the client-only parts
+// (intake, documents, mailings, client portal, conflict check), with contactPanel as
+// its "Contact type" section.
+export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = null, mode = "client", contactPanel }: { id: string | null; onClose: () => void; onSaved: (id: string) => void; importLeadId?: string | null; mode?: "client" | "contact"; contactPanel?: (name: string) => React.ReactNode }) {
+  const isContact = mode === "contact";
+  const api = isContact ? "/api/contact-cards" : "/api/client-cards";
   const { matters, refreshAll, updateMatter } = useWorkspaceData();
   const [cardId, setCardId] = useState<string | null>(id);
   const [cardType, setCardType] = useState<CardType>("person");
@@ -119,7 +125,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    fetch(`/api/client-cards/${id}`)
+    fetch(`${api}/${id}`)
       .then(readJson)
       .then(({ card, templates: t }) => {
         if (cancelled) return;
@@ -135,12 +141,13 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const dirty = JSON.stringify({ t: cardType, p: profile }) !== saved;
   const person = profile.people.find((p) => p.id === personId) ?? profile.people[0];
   const letter = useMemo(() => autoLetter(cardType, profile), [cardType, profile]);
-  const name = cardType === "company" ? profile.company.name || "New company" : personFullTitle(profile.people[0]) || "New client";
+  const name = cardType === "company" ? profile.company.name || "New company" : personFullTitle(profile.people[0]) || (isContact ? "New contact" : "New client");
   const contactLines = cardType === "company" ? profile.company.contacts : profile.people.flatMap((p) => p.contacts);
   const firstEmail = contactLines.find((l) => l.kind === "Email" && l.value.trim())?.value.trim();
   const firstPhone = contactLines.find((l) => (l.kind === "Cell" || l.kind === "Phone") && l.value.trim())?.value.trim();
@@ -173,7 +180,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
     const sentType = cardType;
     const sent = JSON.stringify(profile);
     try {
-      const { card } = await fetch(cardId ? `/api/client-cards/${cardId}` : "/api/client-cards", {
+      const { card } = await fetch(cardId ? `${api}/${cardId}` : api, {
         method: cardId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: bodyFor(cardType, profile),
@@ -217,7 +224,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
       const l = live.current;
       const named = l.cardType === "company" ? !!l.profile.company.name.trim() : l.profile.people.some((p) => p.first.trim() || p.last.trim());
       if (l.dirty && named && !l.saving) {
-        void fetch(l.cardId ? `/api/client-cards/${l.cardId}` : "/api/client-cards", {
+        void fetch(l.cardId ? `${api}/${l.cardId}` : api, {
           method: l.cardId ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
           body: bodyFor(l.cardType, l.profile),
@@ -225,6 +232,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
         }).catch(() => {});
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Documents are filled from the saved card, so unsaved changes are saved first.
@@ -267,8 +275,10 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
   const [deleting, setDeleting] = useState(false);
   async function removeClient() {
     if (!cardId) return;
-    const n = matters.filter((m) => m.clientId === cardId).length;
-    const msg =
+    const n = isContact ? 0 : matters.filter((m) => m.clientId === cardId).length;
+    const msg = isContact
+      ? `Delete ${name} from Contacts? They come off any matters they're on.\n\nThis can't be undone.`
+      :
       `Delete ${name}? This removes the client card and their client portal access.` +
       (n ? `\n\nTheir ${n} ${n === 1 ? "matter stays" : "matters stay"} in LawPower, no longer linked to a client.` : "") +
       "\n\nThis can't be undone.";
@@ -276,10 +286,12 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
     setDeleting(true);
     setError(null);
     try {
-      const r = await fetch("/api/clients", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [cardId] }) });
+      const r = isContact
+        ? await fetch(`/api/contacts/${cardId}`, { method: "DELETE" })
+        : await fetch("/api/clients", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [cardId] }) });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        throw new Error(d?.error ?? "The client couldn't be deleted.");
+        throw new Error(d?.error ?? (isContact ? "The contact couldn't be deleted." : "The client couldn't be deleted."));
       }
       live.current.dirty = false; // nothing to save on the way out
       refreshAll();
@@ -297,7 +309,14 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
     onClose();
   }
 
-  const nav: [Section, string][] = [
+  const nav: [Section, string][] = isContact
+    ? [
+        ["contact", "Contact type"],
+        ["details", "Details"],
+        ["address", "Address"],
+        ["notes", "Notes & Other"],
+      ]
+    : [
     ["intake", "Intake"],
     ["details", "Details"],
     ["address", "Address"],
@@ -336,17 +355,17 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
   }, [importedLead, cardId]);
 
   // Conflict check: the button is in the top bar, the result on the card.
-  const conflict = useConflictCheck(cardId, cardType === "company" ? [profile.company.name] : profile.people.map((p) => [p.first, p.middle, p.last].filter(Boolean).join(" ")));
+  const conflict = useConflictCheck(isContact ? null : cardId, cardType === "company" ? [profile.company.name] : profile.people.map((p) => [p.first, p.middle, p.last].filter(Boolean).join(" ")));
   const conflictReady = !dirty && !autoSaving && (cardType === "company" ? profile.company.name.trim().length > 1 : profile.people.some((p) => p.first.trim() && p.last.trim()));
 
-  if (!loaded) return <div className="bg-white rounded-[22px] m-2 py-16 text-center text-[14px] text-muted shadow-[0_0_0_7px_#F3F2F0,0_0_0_8px_#E8E6E2]">Loading the client card…</div>;
+  if (!loaded) return <div className="bg-white rounded-[22px] m-2 py-16 text-center text-[14px] text-muted shadow-[0_0_0_7px_#F3F2F0,0_0_0_8px_#E8E6E2]">{isContact ? "Loading the contact card…" : "Loading the client card…"}</div>;
 
   return (
     // Widget / pop-up style: white inside, a soft grey-blue frame around it.
     <div className="bg-white rounded-[22px] overflow-hidden m-2 shadow-[0_0_0_7px_#F3F2F0,0_0_0_8px_#E8E6E2]">
       {/* Header */}
       <div className="flex items-center gap-4 px-6 py-5 border-b border-[#F1F0ED] bg-white flex-wrap">
-        <button onClick={cancel} className="w-9 h-9 rounded-full hover:bg-chip flex items-center justify-center text-muted hover:text-ink" aria-label="Back to clients">
+        <button onClick={cancel} className="w-9 h-9 rounded-full hover:bg-chip flex items-center justify-center text-muted hover:text-ink" aria-label={isContact ? "Back to contacts" : "Back to clients"}>
           <ArrowLeft size={18} />
         </button>
         <ClientAvatar name={name} company={cardType === "company"} src={profile.photo} size={56} />
@@ -366,6 +385,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
           </div>
         </div>
         {/* Client portal, Intake sheet, Engagement agreement and the conflict check sit in the top bar. */}
+        {!isContact && (
         <HeaderActions>
           <button onClick={() => setLeadPickerOpen(true)} className={pageBtnB}>
             <UserSearch size={14} /> Import from leads
@@ -386,6 +406,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
           )}
           <ConflictRunButton state={conflict} ready={conflictReady} />
         </HeaderActions>
+        )}
         <div className="flex gap-2">
           {[
             { icon: Mail, label: "Email", href: firstEmail ? `mailto:${firstEmail}` : null },
@@ -423,7 +444,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
                       disabled={deleting}
                       className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[14px] font-medium text-red-500 hover:bg-red-50 disabled:opacity-50"
                     >
-                      <Trash2 size={14} strokeWidth={1.75} /> Delete client
+                      <Trash2 size={14} strokeWidth={1.75} /> {isContact ? "Delete contact" : "Delete client"}
                     </button>
                   </div>
                 </>
@@ -434,7 +455,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
       </div>
 
       {/* Conflict check result (run from the button in the top bar) */}
-      <ConflictResultBar state={conflict} />
+      {!isContact && <ConflictResultBar state={conflict} />}
 
       <div className="grid md:grid-cols-[250px_1fr] min-h-[560px]">
         {/* Left panel */}
@@ -450,6 +471,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-[13px] font-semibold">People ({profile.people.length})</span>
+                {!isContact && (
                 <button
                   onClick={() => { const np = newPerson(); setP((p) => ({ ...p, people: [...p.people, np] })); setPersonId(np.id); setSection("person"); }}
                   title="Add a person (spouse, co-client…)"
@@ -458,6 +480,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
                 >
                   <Plus size={16} />
                 </button>
+                )}
               </div>
               <div className="grid gap-1">
                 {profile.people.map((p, i) => (
@@ -498,6 +521,7 @@ export default function ClientCardEditor({ id, onClose, onSaved, importLeadId = 
         <section className="@container bg-white p-6 md:p-8 min-w-0">
           {section === "person" && cardType === "person" && <PersonView person={person} setPerson={setPerson} photo={profile.photo} setPhoto={(ph) => setP((p) => ({ ...p, photo: ph }))} />}
           {section === "person" && cardType === "company" && <CompanyView profile={profile} setP={setP} photo={profile.photo} setPhoto={(ph) => setP((p) => ({ ...p, photo: ph }))} />}
+          {section === "contact" && cardId && contactPanel?.(name)}
           {section === "intake" && <IntakeView profile={profile} setP={setP} cardType={cardType} />}
           {section === "details" && <DetailsView cardType={cardType} profile={profile} setP={setP} person={person} setPerson={setPerson} auto={letter} />}
           {section === "address" && <AddressView profile={profile} setP={setP} />}
