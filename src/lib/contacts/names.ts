@@ -25,3 +25,16 @@ export function normPerson(s: string) {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+// The same person written differently: same first name, and the family name of
+// one is part of the other's ("Remi Barret" ≈ "Remi Pivetz-Barret" ≈ "Remi Pivetz").
+// Takes names already put through normPerson.
+export function samePersonLoose(a: string, b: string) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const x = a.split(" ");
+  const y = b.split(" ");
+  if (x.length < 2 || y.length < 2 || x[0] !== y[0]) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return long.slice(1).includes(short[short.length - 1]);
+}

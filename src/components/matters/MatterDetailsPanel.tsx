@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ClipboardList, Loader2, Sparkles, FileSearch, Contact, CheckCircle2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { normCompany, normPerson } from "@/lib/contacts/names";
+import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
 import type { Contact as ContactCard } from "@/lib/records/contactTypes";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import { layoutFor, estimateToClose, money, REFERRAL_TYPES, type DetailField, type MatterDetails } from "@/lib/matters/details";
@@ -43,7 +43,9 @@ function linksFor(value: string, f: DetailField, known: Known[]): NameLink[] | n
     if (/^,\s*$/.test(text) || !text.trim()) return { text, href: null };
     const p = normPerson(text);
     const c = normCompany(text);
-    const hit = known.find((k) => (kind !== "company" && p && k.person === p) || (kind !== "person" && c && k.company === c));
+    const hit =
+      known.find((k) => (kind !== "company" && p && k.person === p) || (kind !== "person" && c && k.company === c)) ??
+      (kind !== "company" && p ? known.find((k) => k.person && samePersonLoose(k.person, p)) : undefined);
     if (hit) any = true;
     return { text, href: hit?.href ?? null };
   });

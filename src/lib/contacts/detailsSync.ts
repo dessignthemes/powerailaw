@@ -61,7 +61,7 @@ const keysOf = (g: Group) =>
       ? [g.key]
       : [`${g.prefix}Names`, `${g.prefix}Email`, `${g.prefix}Phone`, `${g.prefix}Address`];
 
-import { normCompany, normPerson } from "@/lib/contacts/names";
+import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
 export { normCompany, normPerson };
 const longestWord = (n: string) => n.split(" ").filter((w) => w.length >= 3).sort((a, b) => b.length - a.length)[0] ?? "";
 const firstPhone = (c: ContactRow) => c.phone || c.mobile || c.work_phone || c.home_phone || null;
@@ -102,7 +102,13 @@ async function findPerson(orgId: string, name: string, email: string | null, emp
   const word = longestWord(target);
   if (!target || !word) return null;
   const { data } = await db().from("contacts").select("*").eq("org_id", orgId).eq("kind", "person").ilike("name", `%${word}%`).limit(200);
-  const same = ((data ?? []) as ContactRow[]).filter((r) => normPerson(r.name) === target);
+  const rows = (data ?? []) as ContactRow[];
+  let same = rows.filter((r) => normPerson(r.name) === target);
+  // Written a bit differently ("Remi Barret" for "Remi Pivetz-Barret"): only when there's exactly one.
+  if (!same.length) {
+    const loose = rows.filter((r) => samePersonLoose(normPerson(r.name), target));
+    if (loose.length === 1) same = loose;
+  }
   if (!same.length) return null;
   // Two people with the same name: the one at this company, or else only when there's just one.
   return same.find((r) => employerId && r.employer_id === employerId) ?? (same.length === 1 ? same[0] : null);
@@ -411,7 +417,9 @@ export async function syncDetailsWithContacts(orgId: string, userId: string | nu
             if (done === "created") res.created++;
             else res.matched++;
             res.linked += done === "linked" || done === "created" ? 1 : 0;
-            continue;
+            // One client: the client card is enough. Several (e.g. two buyers):
+            // each also gets their own contact card on the matter, below.
+            if (one) continue;
           }
         }
         for (const name of names.slice(0, 6)) {

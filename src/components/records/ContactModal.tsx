@@ -1,5 +1,6 @@
 "use client";
 
+import ContactRelationships from "@/components/records/ContactRelationships";
 import MatterLinks from "@/components/matters/MatterLinks";
 import { useEffect, useState } from "react";
 import { X, Loader2, Trash2, User, Building2, Landmark, ScrollText, Users, UserPlus, Search } from "lucide-react";
@@ -445,6 +446,13 @@ export default function ContactModal({
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Spouse, family, business partner… (linked both ways). */}
+        {isEdit && contact && (
+          <div className="mt-5 pt-4 border-t border-line">
+            <ContactRelationships contact={contact} allContacts={allContacts} onOpenContact={onOpenContact} />
           </div>
         )}
 
