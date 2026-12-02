@@ -326,7 +326,7 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // RingCentral: texts go out from the person's RingCentral number.
-  const [rc, setRc] = useState<{ configured: boolean; connected: boolean; fromNumber?: string | null } | null>(null);
+  const [rc, setRc] = useState<{ configured: boolean; connected: boolean; expired?: boolean; fromNumber?: string | null } | null>(null);
   useEffect(() => {
     fetch("/api/ringcentral")
       .then((r) => (r.ok ? r.json() : { configured: false, connected: false }))
@@ -396,6 +396,15 @@ function TextComposer({ matter, client, onClose, onLogged }: { matter: Matter; c
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none resize-y" />
         </label>
         {error && <div className="text-[13px] text-[#B42318]">{error}</div>}
+        {/* Sign-in ran out: one click signs in with RingCentral again and comes back here. */}
+        {direction !== "in" && rc?.configured && (rc.expired || /expired|connect RingCentral/i.test(error ?? "")) && (
+          <a
+            href={`/api/ringcentral/connect?next=${encodeURIComponent(window.location.pathname + window.location.search)}`}
+            className="self-start flex items-center gap-1.5 bg-[#FFF4E5] text-[#8A4B14] border border-[#F6D4A6] px-4 py-2 rounded-full text-[13.5px] font-medium hover:bg-[#FFEBD2]"
+          >
+            Reconnect RingCentral
+          </a>
+        )}
         <div className="flex flex-wrap items-center gap-2 pt-1">
           {direction === "in" ? (
             <button onClick={() => void log()} disabled={busy} className="bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">

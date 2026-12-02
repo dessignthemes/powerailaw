@@ -13,6 +13,8 @@ export const rcServer = () => (process.env.RINGCENTRAL_SERVER || "https://platfo
 export const rcConfigured = () => !!(process.env.RINGCENTRAL_CLIENT_ID && process.env.RINGCENTRAL_CLIENT_SECRET);
 const basic = () => `Basic ${Buffer.from(`${process.env.RINGCENTRAL_CLIENT_ID}:${process.env.RINGCENTRAL_CLIENT_SECRET}`).toString("base64")}`;
 
+const EXPIRED = "Your RingCentral sign-in expired. Click Reconnect RingCentral below (it takes a few seconds), then send again.";
+
 export class RingCentralError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -84,7 +86,18 @@ async function connection(userId: string): Promise<Row | null> {
 
 export async function rcStatus(userId: string) {
   const c = rcConfigured() ? await connection(userId) : null;
-  return { configured: rcConfigured(), connected: !!c, fromNumber: c?.from_number ?? null, account: c?.account_name ?? null };
+  // Signed in, but the sign-in has run out and can't be renewed: needs Connect again.
+  const expired = !!c && !c.refresh_token && !!c.expires_at && Date.parse(c.expires_at) < Date.now();
+  return {
+    configured: rcConfigured(),
+    connected: !!c,
+    expired,
+    // RingCentral gave no renewable sign-in: texting stops an hour after connecting
+    // until refresh tokens are turned on for LawPower's RingCentral app.
+    refreshable: !!c?.refresh_token,
+    fromNumber: c?.from_number ?? null,
+    account: c?.account_name ?? null,
+  };
 }
 
 export async function disconnect(userId: string) {
@@ -95,8 +108,18 @@ async function accessToken(userId: string): Promise<{ token: string; row: Row }>
   const row = await connection(userId);
   if (!row) throw new RingCentralError(409, "Connect RingCentral first (Settings → Integrations → RingCentral).");
   if (row.expires_at && Date.parse(row.expires_at) > Date.now() + 60_000) return { token: decrypt(row.access_token), row };
-  if (!row.refresh_token) throw new RingCentralError(401, "Your RingCentral sign-in expired. Please connect RingCentral again.");
-  const t = await tokenCall({ grant_type: "refresh_token", refresh_token: decrypt(row.refresh_token) });
+  if (!row.refresh_token) throw new RingCentralError(401, EXPIRED);
+  let t: Tokens;
+  try {
+    t = await tokenCall({ grant_type: "refresh_token", refresh_token: decrypt(row.refresh_token) });
+  } catch (e) {
+    // The renewal itself ran out (RingCentral keeps it for about a week of no use): connect again.
+    if (e instanceof RingCentralError && e.status === 401) {
+      await db().from("ringcentral_connections").update({ refresh_token: null }).eq("user_id", userId);
+      throw new RingCentralError(401, EXPIRED);
+    }
+    throw e;
+  }
   await db()
     .from("ringcentral_connections")
     .update({

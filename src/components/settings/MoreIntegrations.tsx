@@ -41,7 +41,14 @@ export function AlreadyConnected({ mail, onOpen }: { mail: MailConn[] | null; on
     if (i.provider === "dropbox_sign") rows.push({ key: i.provider, icon: <FileSignature size={16} strokeWidth={1.75} />, name: "Dropbox Sign", who: i.meta.email ?? null });
     if (i.provider === "dropbox_fax") rows.push({ key: i.provider, icon: <Printer size={16} strokeWidth={1.75} />, name: "Dropbox Fax", who: i.meta.email ?? null });
   }
-  if (rc?.connected) rows.push({ key: "ringcentral", icon: <Phone size={16} strokeWidth={1.75} />, name: "RingCentral (texts)", who: [rc.account, rc.fromNumber].filter(Boolean).join(" · ") || null });
+  if (rc?.connected)
+    rows.push({
+      key: "ringcentral",
+      icon: <Phone size={16} strokeWidth={1.75} />,
+      name: "RingCentral (texts)",
+      who: [rc.account, rc.fromNumber].filter(Boolean).join(" · ") || null,
+      warn: !!rc.expired,
+    });
   if (!rows.length) return null;
   return (
     <div className="mb-7">
@@ -69,7 +76,7 @@ export function AlreadyConnected({ mail, onOpen }: { mail: MailConn[] | null; on
   );
 }
 
-type RcStatus = { configured: boolean; connected: boolean; fromNumber?: string | null; account?: string | null };
+type RcStatus = { configured: boolean; connected: boolean; expired?: boolean; refreshable?: boolean; fromNumber?: string | null; account?: string | null };
 
 type Status = {
   items: { provider: string; meta: { email?: string | null }; connectedAt: string }[];
@@ -279,9 +286,26 @@ export default function MoreIntegrations({ onOpen }: { onOpen: (key: "google" | 
             </div>
           </Row>
         )}
+        {rc?.connected && (rc.expired || !rc.refreshable) && (
+          <div className="rounded-2xl bg-[#FFF4E5] border border-[#F6D4A6] px-4 py-3 text-[12.5px] text-[#8A4B14]">
+            {rc.expired ? <b>Your RingCentral sign-in has expired. </b> : null}
+            RingCentral didn&apos;t give LawPower a sign-in that renews itself, so texting stops about an hour after connecting. Fix it once in{" "}
+            <a href="https://developers.ringcentral.com/console" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
+              RingCentral&apos;s developer console
+            </a>
+            : open LawPower&apos;s app → <b>Settings</b> → <b>Auth</b>, turn on <b>Issue refresh tokens</b> and save. Then click{" "}
+            <a href="/api/ringcentral/connect" className="underline underline-offset-2 font-semibold">
+              Reconnect RingCentral
+            </a>
+            .
+          </div>
+        )}
         {rc?.connected && (
           <div className="flex items-center gap-2 px-4 py-2 text-[12.5px] text-muted">
             RingCentral is connected{rc.fromNumber ? ` (texts go from ${rc.fromNumber})` : ""}.
+            <a href="/api/ringcentral/connect" className="underline underline-offset-2 hover:text-ink">
+              Reconnect
+            </a>
             <button
               onClick={async () => {
                 if (!confirm("Disconnect RingCentral? Texts will no longer send from LawPower.")) return;

@@ -13,5 +13,8 @@ export async function GET(request: Request) {
   const state = crypto.randomUUID();
   const res = NextResponse.redirect(authorizeUrl(`${origin}/api/ringcentral/callback`, state));
   res.cookies.set("rc_state", state, { httpOnly: true, sameSite: "lax", secure: true, maxAge: 600, path: "/" });
+  // ?next=/dashboard/matters/… : come back to that page afterwards (only pages of LawPower itself).
+  const next = new URL(request.url).searchParams.get("next") ?? "";
+  if (/^\/dashboard[\w\-/?=&%.]*$/.test(next)) res.cookies.set("rc_next", next, { httpOnly: true, sameSite: "lax", secure: true, maxAge: 600, path: "/" });
   return res;
 }

@@ -17,8 +17,10 @@ export async function GET(request: Request) {
     const code = url.searchParams.get("code");
     if (!code || !state || state !== url.searchParams.get("state")) return back("rc=failed");
     await finishConnect(await getCurrentOrgId(), user.id, code, `${url.origin}/api/ringcentral/callback`);
-    const res = back("connected=ringcentral");
+    const next = (await cookies()).get("rc_next")?.value;
+    const res = next && /^\/dashboard[\w\-/?=&%.]*$/.test(next) ? NextResponse.redirect(new URL(next, url.origin)) : back("connected=ringcentral");
     res.cookies.delete("rc_state");
+    res.cookies.delete("rc_next");
     return res;
   } catch (e) {
     console.error("RingCentral callback failed:", e);
