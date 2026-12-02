@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { currentPortalUser, firmName, PortalError } from "@/lib/portal/server";
 import { portalSigningToken } from "@/lib/esign/server";
 import { accessibleMatter } from "@/lib/portal/parties";
+import { partyNames, type MatterDetails } from "@/lib/matters/details";
 
 // The client portal's page for one matter (REP / RES and other real estate files):
 // closing status, deal details, the parties and documents waiting for a signature.
@@ -19,6 +20,8 @@ export type Stage = { key: string; label: string; date: string | null; state: "d
 
 const today = () => new Date().toISOString().slice(0, 10);
 const v = (d: Details, k: string) => (d[k]?.value ?? "").trim();
+// Every buyer (or seller): Buyer 1, 2, 3…
+const everyone = (d: Details, side: "buyer" | "seller") => partyNames(d as MatterDetails, side);
 
 const STAGE_TEXT: Record<string, string> = {
   opened: "Your file is open. We are reviewing the contract and getting everything ready.",
@@ -94,9 +97,9 @@ export async function portalMatterView(matterId: unknown) {
     if (name || company) parties.push({ role, name: name || company, ...(name && company ? { company } : {}) });
   };
   if (realEstate) {
-    add(sale ? "Seller (our client)" : "Buyer (our client)", v(details, sale ? "sellerNames" : "buyerNames"));
+    add(sale ? "Seller (our client)" : "Buyer (our client)", everyone(details, sale ? "seller" : "buyer"));
     add(sale ? "Seller's attorney" : "Buyer's attorney", attorney ?? "", firm);
-    add(sale ? "Buyer" : "Seller", v(details, sale ? "buyerNames" : "sellerNames"));
+    add(sale ? "Buyer" : "Seller", everyone(details, sale ? "buyer" : "seller"));
     add(sale ? "Buyer's attorney" : "Seller's attorney", v(details, sale ? "buyerAttorneyName" : "sellerAttorneyName"), v(details, sale ? "buyerAttorneyFirm" : "sellerAttorneyFirm"));
     add("Buyer's realtor", v(details, "buyerAgentName"), v(details, "buyerAgentFirm"));
     add("Seller's realtor", v(details, "sellerAgentName"), v(details, "sellerAgentFirm"));

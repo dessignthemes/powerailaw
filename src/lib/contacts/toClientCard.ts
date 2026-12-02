@@ -40,9 +40,15 @@ export async function clientCardFromContact(orgId: string, contactId: string): P
   const phone = c.mobile || c.phone || c.work_phone || c.home_phone || null;
   const address = [c.address, [c.city, [c.state, c.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")].filter((x) => x && x.trim()).join(", ") || null;
 
-  // 1. A client card for the same person already? Same email, else the same name (only when it's the only one).
+  // 1. A client card for the same person already? The one it belongs to, else the same
+  // email, else the same name (only when it's the only one).
   let clientId: string | null = null;
-  if (c.email) {
+  const own = (c as Row & { client_id?: string | null }).client_id;
+  if (own) {
+    const { data: mine } = await db().from("clients").select("id").eq("org_id", orgId).eq("id", own).maybeSingle();
+    if (mine) clientId = own;
+  }
+  if (!clientId && c.email) {
     const { data: byEmail } = await db().from("clients").select("id").eq("org_id", orgId).ilike("email", c.email).limit(2);
     if ((byEmail ?? []).length === 1) clientId = (byEmail as { id: string }[])[0].id;
   }
