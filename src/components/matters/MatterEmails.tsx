@@ -9,6 +9,7 @@ import ComposeEmail, { forwardBody, fwdSubject } from "@/components/mail/Compose
 import { matterEmailSubject } from "@/lib/mail/matterSubject";
 import type { MatterDetails } from "@/lib/matters/details";
 import AiWriteTools from "@/components/mail/AiWriteTools";
+import PhoneField, { phoneParts, digitsOf, type PhonePerson } from "@/components/mail/PhoneField";
 
 type Msg = {
   id: string;
@@ -335,36 +336,69 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
       .then(setRc)
       .catch(() => setRc({ configured: false, connected: false }));
   }, []);
+  // The matter's people with a phone number (client, buyers/sellers, attorneys, realtors…), to tick.
+  const [people, setPeople] = useState<PhonePerson[] | null>(null);
+  const matterId = matter?.id ?? null;
+  useEffect(() => {
+    if (!matterId) return;
+    let live = true;
+    fetch(`/api/matters/${matterId}/recipients`)
+      .then((r) => (r.ok ? r.json() : { phones: [] }))
+      .then((d) => live && setPeople((d.phones ?? []) as PhonePerson[]))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [matterId]);
+  const numbers = phoneParts(phone).filter((p) => digitsOf(p).length >= 10);
+  const nameOf = (n: string) => people?.find((p) => digitsOf(p.phone) === digitsOf(n))?.name ?? n;
 
+  // One text to each number ticked; each is checked for delivery and saved to the matter.
   async function sendRc() {
     if (!matter) return setError("Pick the matter this text is about first.");
+    if (!numbers.length) return setError("Pick who to text, or type a number.");
     if (!body.trim()) return setError("Type the message first.");
     setBusy(true);
     setError(null);
-    try {
-      const d = await getJson<{ messages: Msg[] | null }>("/api/ringcentral/sms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matterId: matter.id, to: phone, text: body }),
-      });
-      onLogged(d.messages ?? []);
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
+    let last: Msg[] | null = null;
+    const failed: string[] = [];
+    const sent: string[] = [];
+    for (const to of numbers) {
+      try {
+        const d = await getJson<{ messages: Msg[] | null }>("/api/ringcentral/sms", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ matterId: matter.id, to, text: body }),
+        });
+        last = d.messages ?? last;
+        sent.push(to);
+      } catch (e) {
+        failed.push(`${nameOf(to)}: ${(e as Error).message}`);
+      }
     }
+    if (!failed.length) return onLogged(last ?? []);
+    // Some didn't go: keep the window open with only those numbers left in the box.
+    setPhone(numbers.filter((n) => !sent.includes(n)).join(", "));
+    setError(`${sent.length ? `Sent to ${sent.map(nameOf).join(", ")}. ` : ""}Not delivered: ${failed.join(" ")}`);
+    setBusy(false);
   }
   async function log() {
     if (!matter) return setError("Pick the matter this text is about first.");
     if (!body.trim()) return setError("Type the message first.");
+    if (direction === "in" && numbers.length > 1) return setError("A text you received comes from one number: leave just that one in the box.");
     setBusy(true);
     setError(null);
     try {
-      const d = await getJson<{ messages: Msg[] }>(`/api/matters/${matter.id}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel: "sms", direction, phone, body }),
-      });
-      onLogged(d.messages);
+      let last: Msg[] = [];
+      for (const n of numbers.length ? numbers : [phone]) {
+        const d = await getJson<{ messages: Msg[] }>(`/api/matters/${matter.id}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel: "sms", direction, phone: n, body }),
+        });
+        last = d.messages;
+      }
+      onLogged(last);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -392,15 +426,16 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
             </button>
           ))}
         </div>
-        <label className="flex flex-col gap-1">
-          <span className="text-[12.5px] font-semibold text-muted">Phone</span>
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(732) 555-0100" className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none" />
-          {!phone.trim() && client?.phone && (
+        <div className="flex flex-col gap-1">
+          <span className="text-[12.5px] font-semibold text-muted">{direction === "in" ? "From" : "To"}</span>
+          <PhoneField value={phone} onChange={setPhone} people={matter ? people : null} />
+          {numbers.length > 1 && direction === "out" && <span className="text-[12px] text-muted">Each person gets their own text (not a group text).</span>}
+          {!phone.trim() && client?.phone && !people?.length && (
             <button type="button" onClick={() => setPhone(client.phone ?? "")} className="self-start text-[12.5px] text-muted underline underline-offset-2 hover:text-ink">
               Use {client.name}&apos;s number ({client.phone})
             </button>
           )}
-        </label>
+        </div>
         <label className="flex flex-col gap-1">
           <span className="text-[12.5px] font-semibold text-muted">Message</span>
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none resize-y" />
@@ -422,8 +457,8 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
               Save to matter
             </button>
           ) : rc?.connected ? (
-            <button onClick={() => void sendRc()} disabled={busy || !phone.trim()} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} {busy ? "Sending, checking delivery…" : "Send with RingCentral"}
+            <button onClick={() => void sendRc()} disabled={busy || !numbers.length} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} {busy ? "Sending, checking delivery…" : numbers.length > 1 ? `Send to ${numbers.length} people with RingCentral` : "Send with RingCentral"}
             </button>
           ) : rc?.configured ? (
             <a href="/api/ringcentral/connect" className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover px-4 py-2 rounded-full text-[13.5px] font-medium">
