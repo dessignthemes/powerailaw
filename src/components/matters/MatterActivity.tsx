@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, ListChecks, FileText, Clock, Mail, Flag, FolderOpen, CalendarClock, CheckCircle2, Check, X, Undo2, Settings2 } from "lucide-react";
+import { Loader2, ListChecks, FileText, Clock, Mail, Flag, FolderOpen, CalendarClock, CheckCircle2, Check, X, Undo2, Settings2, Receipt } from "lucide-react";
+import MatterTime from "@/components/matters/MatterTime";
 import MemberAvatar from "@/components/MemberAvatar";
 import { frameOuter, frameInner, frameTitle } from "@/lib/ui";
 import { BILLABLE_KINDS, hoursText, type ActivityTimes, type TimeSuggestion } from "@/lib/time/activityTime";
@@ -15,7 +16,7 @@ import { BILLABLE_KINDS, hoursText, type ActivityTimes, type TimeSuggestion } fr
 export type ActivityItem = {
   id: string;
   at: string;
-  kind: "task" | "step" | "document" | "time" | "email" | "status" | "matter" | "keydates";
+  kind: "task" | "step" | "document" | "time" | "email" | "status" | "matter" | "keydates" | "invoice";
   verb: string;
   subject: string;
   actorId: string | null;
@@ -27,7 +28,7 @@ export type ActivityItem = {
   documentId: string | null;
 };
 
-export const ACTIVITY_ICON = { task: ListChecks, step: CheckCircle2, document: FileText, time: Clock, email: Mail, status: Flag, matter: FolderOpen, keydates: CalendarClock };
+export const ACTIVITY_ICON = { task: ListChecks, step: CheckCircle2, document: FileText, time: Clock, email: Mail, status: Flag, matter: FolderOpen, keydates: CalendarClock, invoice: Receipt };
 export const whenText = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", year: new Date(iso).getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -42,6 +43,7 @@ export default function MatterActivity({ matterId, highlight, onOpen }: { matter
   const [timeError, setTimeError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [timesOpen, setTimesOpen] = useState(false);
+  const [timeKey, setTimeKey] = useState(0); // refreshes the matter's time list after an approval
   const marked = useRef<HTMLDivElement | null>(null);
 
   const loadTime = useCallback(async () => {
@@ -85,6 +87,7 @@ export default function MatterActivity({ matterId, highlight, onOpen }: { matter
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d?.error ?? "That couldn't be saved. Please try again.");
       await loadTime();
+      setTimeKey((k) => k + 1);
     } catch (e) {
       setTimeError((e as Error).message);
     } finally {
@@ -100,6 +103,8 @@ export default function MatterActivity({ matterId, highlight, onOpen }: { matter
   const logged = sugs.filter((s) => s.status === "approved");
 
   return (
+    <>
+    <MatterTime matterId={matterId} refreshKey={timeKey} />
     <div className={frameOuter}>
       <div className="px-3 pt-2.5 pb-2.5 flex items-center gap-3 flex-wrap">
         <span className={frameTitle}>Activities{items ? ` · ${items.length}` : ""}</span>
@@ -176,6 +181,7 @@ export default function MatterActivity({ matterId, highlight, onOpen }: { matter
         />
       )}
     </div>
+    </>
   );
 }
 
