@@ -7,15 +7,15 @@ import { cleanChecklist } from "@/lib/checklist";
 // the Dashboard's Recent activity widget (the same items, so clicking one on the
 // Dashboard opens it in the matter). Gathered from what LawPower already keeps:
 // tasks (created / updated / completed, workflow steps ticked), documents and
-// their versions, time logged, emails sent from LawPower, the matter's status,
-// key dates read and the contingency letter.
+// their versions, time logged, emails sent from LawPower, invoices (created,
+// approved, paid), the matter's status, key dates read and the contingency letter.
 
 const db = () => createAdminClient();
 
 export type ActivityItem = {
   id: string;
   at: string;
-  kind: "task" | "step" | "document" | "time" | "email" | "status" | "matter" | "keydates";
+  kind: "task" | "step" | "document" | "time" | "email" | "status" | "matter" | "keydates" | "invoice";
   verb: string; // "Completed task", "Added document"…
   subject: string; // the task title, file name…
   actorId: string | null;
@@ -40,12 +40,14 @@ export async function activity(orgId: string, me: { id: string; email: string | 
     .gte("updated_at", since);
   const eq = db().from("time_entries").select("id, user_id, minutes, description, matter_id, created_at").eq("org_id", orgId).gte("created_at", since);
   const fq = db().from("mail_followups").select("id, user_id, subject, to_email, matter_id, sent_at").eq("org_id", orgId).gte("sent_at", since);
-  const [mattersR, tasksR, docsR, timeR, mailR] = await Promise.all([
+  const iq = db().from("invoices").select("*").eq("org_id", orgId).gte("updated_at", since);
+  const [mattersR, tasksR, docsR, timeR, mailR, invR] = await Promise.all([
     (mid ? mq.eq("id", mid) : mq).limit(mid ? 1 : 2000),
     (mid ? tq.eq("matter_id", mid) : tq).order("updated_at", { ascending: false }).limit(400),
     (mid ? dq.eq("matter_id", mid) : dq).limit(400),
     (mid ? eq.eq("matter_id", mid) : eq).order("created_at", { ascending: false }).limit(200),
     (mid ? fq.eq("matter_id", mid) : fq).limit(200),
+    (mid ? iq.eq("matter_id", mid) : iq).limit(200),
   ]);
   type M = { id: string; title: string; matter_number?: string | null; status: string; created_at: string; status_changed_at?: string | null; key_dates?: { extractedAt?: string | null; read?: unknown; letter?: { generatedAt?: string | null } | null } | null };
   const matters = (mattersR.data ?? []) as M[];
@@ -110,6 +112,17 @@ export async function activity(orgId: string, me: { id: string; email: string | 
   // Emails sent from LawPower that asked for something (the follow-up reminders).
   for (const f of (mailR.data ?? []) as { id: string; user_id: string; subject: string; to_email: string; matter_id: string | null; sent_at: string }[])
     push({ id: `mail:${f.id}`, at: f.sent_at, kind: "email", verb: `Emailed ${f.to_email.split(",")[0]}:`, subject: f.subject, actorId: f.user_id, matterId: f.matter_id });
+
+  // Invoices: created (or sent for approval), approved, paid in full, voided.
+  type I = { id: string; number: string; total: number | string; status: string; matter_id: string | null; created_by: string | null; created_at: string; updated_at?: string | null; approved_by?: string | null; approved_at?: string | null; paid_at?: string | null };
+  const usd = (n: number | string) => Number(n).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  for (const v of (invR.data ?? []) as I[]) {
+    const what = `${v.number} · ${usd(v.total)}`;
+    if (v.created_at >= since) push({ id: `invoice:${v.id}:c`, at: v.created_at, kind: "invoice", verb: v.status === "draft" ? "Started invoice" : v.status === "pending" ? "Sent invoice for approval" : "Created invoice", subject: what, actorId: v.created_by, matterId: v.matter_id });
+    if (v.approved_at && v.approved_at >= since && Math.abs(Date.parse(v.approved_at) - Date.parse(v.created_at)) > 5000) push({ id: `invoice:${v.id}:a`, at: v.approved_at, kind: "invoice", verb: "Approved invoice", subject: what, actorId: v.approved_by ?? null, matterId: v.matter_id });
+    if (v.status === "paid" && v.paid_at) push({ id: `invoice:${v.id}:p`, at: `${v.paid_at}T12:00:00Z`, kind: "invoice", verb: "Invoice paid in full", subject: what, actorId: null, matterId: v.matter_id });
+    if (v.status === "void" && v.updated_at) push({ id: `invoice:${v.id}:v`, at: v.updated_at, kind: "invoice", verb: "Voided invoice", subject: what, actorId: null, matterId: v.matter_id });
+  }
 
   return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 }

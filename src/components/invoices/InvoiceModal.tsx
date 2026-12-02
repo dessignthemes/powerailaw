@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X, Loader2, Plus, Trash2 } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import { type Invoice, type InvoiceLine, money, todayIso, addDays, readJson } from "@/components/invoices/shared";
+import FlatFeePicker from "@/components/billing/FlatFeePicker";
 
 // New invoice for a matter: starts with the flat fee or the billable time not yet
 // billed; lines can be changed, removed or added (costs, other).
@@ -185,6 +186,7 @@ export default function InvoiceModal({
                     <Plus size={12} /> {label}
                   </button>
                 ))}
+                <FlatFeePicker onPick={(f) => setLines((ls) => [...(ls ?? []), { kind: "flat", description: f.name, quantity: 1, rate: f.price, amount: f.price }])} />
                 <div className="ml-auto text-[15px] font-semibold tabular-nums self-center">Total {money(total)}</div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">

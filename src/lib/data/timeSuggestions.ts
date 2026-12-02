@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { activity, type ActivityItem } from "@/lib/data/activity";
+import { rateCentsFor } from "@/lib/billing/schedule";
 import { cleanTimes, type ActivityTimes, type BillableKind, type TimeSuggestion } from "@/lib/time/activityTime";
 
 // Time from activities (migration 0079). Billable activity on a matter becomes a
@@ -216,6 +217,7 @@ async function approveOne(orgId: string, me: Me, r: Row, minutes: number) {
       matter_id: r.matter_id,
       task_id: r.task_id,
       billable: true,
+      rate_cents: await rateCentsFor(orgId, r.user_id ?? me.id, r.matter_id),
       source: "manual",
     })
     .select("id")

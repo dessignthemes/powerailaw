@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getSessionUser } from "@/lib/auth";
 import { getOrgIdForUser } from "@/lib/data/org";
+import { rateCentsFor } from "@/lib/billing/schedule";
 
 export class TimeError extends Error {
   constructor(public status: 400 | 401 | 403 | 404, message: string) {
@@ -118,9 +119,12 @@ async function fields(orgId: string, b: Record<string, unknown>) {
 
 export async function createTimeEntry(b: Record<string, unknown>): Promise<TimeEntry> {
   const { userId, orgId } = await me();
+  const f = await fields(orgId, b);
+  // No rate typed in: the billing schedule's (the matter's rate, else this person's, else the firm default).
+  if (f.rate_cents === null) f.rate_cents = await rateCentsFor(orgId, userId, f.matter_id);
   const { data, error } = await createAdminClient()
     .from("time_entries")
-    .insert({ org_id: orgId, user_id: userId, ...(await fields(orgId, b)), source: b.source === "timer" ? "timer" : "manual" })
+    .insert({ org_id: orgId, user_id: userId, ...f, source: b.source === "timer" ? "timer" : "manual" })
     .select("*")
     .single();
   if (error) throw error;
