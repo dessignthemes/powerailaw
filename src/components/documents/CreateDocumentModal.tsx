@@ -1,16 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X, Loader2, LayoutTemplate, FilePlus2, Sparkles, Search, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { X, Loader2, LayoutTemplate, FilePlus2, Sparkles, Search, ArrowLeft, CheckCircle2, FileText, Folder } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import type { DocTemplate } from "@/lib/docTemplates/format";
 import { readJson, input, btn, chip } from "@/components/docTemplates/shared";
 import UseForMatterModal from "@/components/docTemplates/UseForMatterModal";
 import PreviewText from "@/components/docTemplates/PreviewText";
+import { fitsType, matterTypeOf, type LibraryFolder, type LibraryItem } from "@/lib/library/types";
+import { fileTypeLabel } from "@/lib/documents/fileTypes";
 
 // "Create document" on a matter's Documents tab, linked to AI Templates:
-//  • From a template: pick one of the firm's templates (or a sample); the AI can
-//    fill it from the matter, then it's saved as a Word document on the matter.
+//  • From the firm library: the firm's standard documents (copied into the matter)
+//    and fill-in templates (the AI can fill them from the matter, then they're
+//    saved as Word documents), showing the ones tagged for this matter's type.
 //  • Blank: write it here; saved as a Word document.
 //  • Write it with AI: say what you need; the AI drafts it from the matter's
 //    facts (uses AI credits, only when you click Write draft). You check and edit it.
@@ -29,6 +32,10 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  // The firm library (Documents page): folders, files and which templates are tagged for which matter types.
+  const [library, setLibrary] = useState<{ folders: LibraryFolder[]; items: LibraryItem[] } | null>(null);
+  const [everyType, setEveryType] = useState(false);
+  const type = matterTypeOf(matter);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && !using && onClose();
@@ -43,15 +50,50 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
       .then(readJson)
       .then((d) => live && setTemplates([...((d.templates ?? []) as DocTemplate[]), ...((d.samples ?? []) as DocTemplate[])]))
       .catch((e: Error) => live && (setError(e.message), setTemplates([])));
+    // Before migration 0081 there's no library: the templates are listed on their own.
+    fetch("/api/library")
+      .then((r) => (r.ok ? r.json() : { folders: [], items: [] }))
+      .then((d) => live && setLibrary({ folders: d.folders ?? [], items: d.items ?? [] }))
+      .catch(() => live && setLibrary({ folders: [], items: [] }));
     return () => {
       live = false;
     };
   }, [mode, templates]);
 
-  const list = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (templates ?? []).filter((t) => words.every((w) => `${t.name} ${t.category} ${t.description}`.toLowerCase().includes(w)));
-  }, [templates, q]);
+  const words = useMemo(() => q.trim().toLowerCase().split(/\s+/).filter(Boolean), [q]);
+  const list = useMemo(() => (templates ?? []).filter((t) => words.every((w) => `${t.name} ${t.category} ${t.description}`.toLowerCase().includes(w))), [templates, words]);
+  // Library documents for this matter type (or every type), grouped by folder; built-in samples last.
+  const groups = useMemo(() => {
+    if (!library) return [];
+    const items = library.items.filter((i) => (everyType || fitsType(i, type)) && words.every((w) => `${i.name} ${i.description} ${i.matterTypes.join(" ")}`.toLowerCase().includes(w)));
+    const byFolder = [...library.folders.map((f) => ({ id: f.id as string | null, name: f.name })), { id: null, name: "Not in a folder" }];
+    return byFolder
+      .map((f) => ({ ...f, items: items.filter((i) => (f.id ? i.folderId === f.id : !i.folderId || !library.folders.some((x) => x.id === i.folderId))).sort((a, b) => a.name.localeCompare(b.name)) }))
+      .filter((g) => g.items.length);
+  }, [library, everyType, type, words]);
+  const samples = useMemo(() => list.filter((t) => t.sample), [list]);
+  const hiddenByType = library ? library.items.filter((i) => !fitsType(i, type)).length : 0;
+
+  // A library file: a copy goes into this matter's Documents.
+  async function copyFile(i: LibraryItem) {
+    setBusy("save");
+    setError(null);
+    try {
+      await fetch(`/api/library/items/file/${i.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "copy", matterId: matter.id }) }).then(readJson);
+      setSaved(i.name);
+      onCreated();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+  function pickItem(i: LibraryItem) {
+    if (i.kind === "file") return void copyFile(i);
+    const t = (templates ?? []).find((x) => x.id === i.id);
+    if (t) setUsing(t);
+    else setError("That template wasn't found. Reload the page.");
+  }
 
   async function draft() {
     setBusy("draft");
@@ -118,7 +160,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
           )}
           <div className="flex-1 min-w-0">
             <h2 className="text-[20px] font-semibold">
-              {mode === "choose" ? "Create document" : mode === "template" ? "From a template" : mode === "blank" ? "Blank document" : "Write it with AI"}
+              {mode === "choose" ? "Create document" : mode === "template" ? "From the firm library" : mode === "blank" ? "Blank document" : "Write it with AI"}
             </h2>
             <p className="text-[13px] text-muted truncate">
               For {matter.matterNumber ? `${matter.matterNumber} · ` : ""}
@@ -140,7 +182,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
           </div>
         ) : mode === "choose" ? (
           <div className="flex flex-col gap-2.5">
-            {option("template", <LayoutTemplate size={17} />, "From a template", "Pick a template from AI Templates. The AI can fill it in from this matter, then you check it.")}
+            {option("template", <LayoutTemplate size={17} />, "From the firm library", `The firm's standard documents and templates${type ? ` for ${type} matters` : ""}. Fill-in templates can be filled from this matter by AI.`)}
             {option("blank", <FilePlus2 size={17} />, "Blank document", "Start with an empty page and write it yourself.")}
             {option("ai", <Sparkles size={17} />, "Write it with AI", "Say what you need; the AI drafts it from this matter's details, dates and parties.")}
           </div>
@@ -148,23 +190,67 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
           <div>
             <div className="flex items-center gap-2 bg-[#F3F2F0] rounded-full px-3.5 py-2 mb-3">
               <Search size={14} className="text-muted" />
-              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" aria-label="Search templates" className="flex-1 bg-transparent outline-none text-[13.5px]" />
+              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search the library" aria-label="Search the library" className="flex-1 bg-transparent outline-none text-[13.5px]" />
             </div>
-            {!templates ? (
+            {!templates || !library ? (
               <div className="py-10 text-center text-[13.5px] text-muted flex items-center justify-center gap-2">
-                <Loader2 size={14} className="animate-spin" /> Loading templates…
+                <Loader2 size={14} className="animate-spin" /> Loading the library…
               </div>
-            ) : list.length === 0 ? (
-              <div className="py-10 text-center text-[13.5px] text-muted">No templates match. Add templates in AI Templates.</div>
             ) : (
-              <div className="flex flex-col gap-1.5 max-h-[50vh] overflow-y-auto">
-                {list.map((t) => (
-                  <button key={t.id} onClick={() => setUsing(t)} className="text-left rounded-xl border border-[#EBEAE7] bg-[#FCFCFC] hover:bg-[#F1F0EE] px-4 py-2.5">
-                    <span className="block text-[14px] font-medium">{t.name}</span>
-                    <span className="block text-[12px] text-muted truncate">{[t.category, t.description].filter(Boolean).join(" · ")}</span>
-                  </button>
-                ))}
-              </div>
+              <>
+                {type && (
+                  <label className="flex items-center gap-2 text-[12.5px] text-muted mb-2 cursor-pointer select-none">
+                    <input type="checkbox" checked={everyType} onChange={(e) => setEveryType(e.target.checked)} />
+                    Show documents for every matter type{!everyType && hiddenByType ? ` (${hiddenByType} more)` : ""}
+                  </label>
+                )}
+                {groups.length === 0 && samples.length === 0 ? (
+                  <div className="py-10 text-center text-[13.5px] text-muted">
+                    Nothing in the library{type && !everyType ? ` for ${type} matters` : ""} yet. Add your standard documents on the Documents page.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 max-h-[50vh] overflow-y-auto">
+                    {groups.map((g) => (
+                      <div key={g.id ?? "none"}>
+                        <div className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5">
+                          <Folder size={12} /> {g.name}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {g.items.map((i) => (
+                            <button key={`${i.kind}-${i.id}`} onClick={() => pickItem(i)} disabled={!!busy} className="text-left rounded-xl border border-[#EBEAE7] bg-[#FCFCFC] hover:bg-[#F1F0EE] px-4 py-2.5 flex items-center gap-3 disabled:opacity-60">
+                              {i.kind === "template" ? <LayoutTemplate size={15} className="text-[#5B4BC4] flex-shrink-0" /> : <FileText size={15} className="text-muted flex-shrink-0" />}
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[14px] font-medium truncate">{i.name}</span>
+                                <span className="block text-[12px] text-muted truncate">
+                                  {[i.kind === "template" ? "Fill-in template: the AI can fill it from this matter" : `${fileTypeLabel(i.fileType)}: a copy goes into this matter`, i.matterTypes.join(", ")].filter(Boolean).join(" · ")}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                    {samples.length > 0 && (
+                      <div>
+                        <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5">Built-in examples</div>
+                        <div className="flex flex-col gap-1.5">
+                          {samples.map((t) => (
+                            <button key={t.id} onClick={() => setUsing(t)} className="text-left rounded-xl border border-[#EBEAE7] bg-[#FCFCFC] hover:bg-[#F1F0EE] px-4 py-2.5">
+                              <span className="block text-[14px] font-medium">{t.name}</span>
+                              <span className="block text-[12px] text-muted truncate">{[t.category, t.description].filter(Boolean).join(" · ")}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {busy === "save" && (
+                  <div className="mt-3 text-[13px] text-muted flex items-center gap-2">
+                    <Loader2 size={13} className="animate-spin" /> Adding to this matter…
+                  </div>
+                )}
+              </>
             )}
           </div>
         ) : (

@@ -87,6 +87,7 @@ export default function AiTemplatesPage() {
     return () => clearTimeout(t);
   }, []);
 
+  const openRef = useRef<((t: DocTemplate) => void) | null>(null);
   useEffect(() => {
     let live = true;
     fetch("/api/doc-templates")
@@ -96,6 +97,13 @@ export default function AiTemplatesPage() {
         setMine(d.templates ?? []);
         setSamples(d.samples ?? []);
         setSetupRequired(!!d.setupRequired);
+        // ?template=<id> (from the firm library on the Documents page) opens that template.
+        const want = new URLSearchParams(window.location.search).get("template");
+        if (want) {
+          const t = ((d.templates ?? []) as DocTemplate[]).find((x) => x.id === want);
+          if (t) openRef.current?.(t);
+          window.history.replaceState(null, "", window.location.pathname);
+        }
       })
       .catch((e: Error) => live && (setError(e.message), setMine([])));
     return () => {
@@ -114,6 +122,9 @@ export default function AiTemplatesPage() {
     setOpen({ id: t.sample ? undefined : t.id, name: t.name, category: t.category, description: t.description, body: t.body, fields: t.fields, source: t.source, sample: t.sample });
     setEditorKey((k) => k + 1);
   };
+  useEffect(() => {
+    openRef.current = show;
+  });
   const fromDraft = (d: Draft) => {
     setModal(null);
     setWorkflowModal(null);
