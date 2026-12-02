@@ -1,6 +1,7 @@
 import "server-only";
 import { getPaymentSettings, payLink } from "@/lib/payments/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { rateTable } from "@/lib/billing/schedule";
 
 // Invoices (operating account) and client trust balances.
 // Every dollar received through an invoice is written to the AI Accountant ledger
@@ -156,17 +157,20 @@ export async function draftForMatter(orgId: string, matterId: string) {
   } else {
     const r = await db()
       .from("time_entries")
-      .select("id, entry_date, minutes, description, rate_cents")
+      .select("id, user_id, entry_date, minutes, description, rate_cents")
       .eq("org_id", orgId)
       .eq("matter_id", matterId)
       .eq("billable", true)
       .is("invoice_id", null)
       .order("entry_date")
       .limit(500);
-    const entries = check(r) as { id: string; entry_date: string; minutes: number; description: string; rate_cents: number | null }[];
+    const entries = check(r) as { id: string; user_id: string; entry_date: string; minutes: number; description: string; rate_cents: number | null }[];
+    // Older time saved without a rate: the matter's rate, else the person's (billing schedule), else the firm default.
+    const rates = entries.some((e) => e.rate_cents == null) ? await rateTable(orgId) : null;
     for (const e of entries) {
       const hours = round2(e.minutes / 60);
-      const rate = e.rate_cents != null ? e.rate_cents / 100 : Number(m.hourly_rate ?? 0) || 0;
+      const fallback = Number(m.hourly_rate ?? 0) || ((rates?.people.get(e.user_id) ?? rates?.firm ?? 0) / 100);
+      const rate = e.rate_cents != null ? e.rate_cents / 100 : fallback;
       lines.push({
         kind: "time",
         description: `${e.entry_date}: ${e.description || "Legal services"}`.slice(0, 500),
