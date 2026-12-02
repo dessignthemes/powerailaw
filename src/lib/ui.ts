@@ -35,8 +35,8 @@ export const popHeading = "px-2.5 pt-2.5 pb-1 font-mono text-[10.5px] uppercase 
 
 // Coloured bubbles for kinds of contacts, the same everywhere:
 // clients green, vendors blue, government red, companies yellow, trusts &
-// estates pink, matters white (people stay plain white too).
-export type ChipTone = "client" | "vendor" | "government" | "company" | "estate" | "matter" | "plain";
+// estates pink, matters white, people purple.
+export type ChipTone = "client" | "vendor" | "government" | "company" | "estate" | "matter" | "person" | "plain";
 export const chipTone: Record<ChipTone, string> = {
   client: "bg-[#E8F6EE] border-[#B9D6B2] text-[#1F7A4D]",
   vendor: "bg-[#EAF0FB] border-[#C5D3EE] text-[#2D4F8A]",
@@ -44,6 +44,7 @@ export const chipTone: Record<ChipTone, string> = {
   company: "bg-[#FFF8DB] border-[#EED98A] text-[#7A5D00]",
   estate: "bg-[#FCE8F2] border-[#F1C2DA] text-[#9D2C63]",
   matter: "bg-white border-[#E8E6E2] text-ink",
+  person: "bg-[#F1ECFB] border-[#D9CCF2] text-[#5B3FA0]",
   plain: "bg-white border-[#E8E6E2] text-ink",
 };
 // The bubble for a contact's kind (Client, Company, Trust, Estate, Matter, Person)…
@@ -52,6 +53,7 @@ export function kindTone(kind: string): ChipTone {
   if (kind === "company") return "company";
   if (kind === "trust" || kind === "estate") return "estate";
   if (kind === "matter") return "matter";
+  if (kind === "person") return "person";
   return "plain";
 }
 // …and for its group (Client, Vendor, Government).

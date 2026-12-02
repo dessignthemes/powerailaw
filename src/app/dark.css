@@ -185,3 +185,6 @@ html[data-theme="dark"] .border-\[\#F1C2DA\]{border-color:#5a2c44}
 html[data-theme="dark"] .border-\[\#F3C2C2\]{border-color:#5a2c2f}
 html[data-theme="dark"] .text-\[\#7A5D00\]{color:#E5CC85}
 html[data-theme="dark"] .text-\[\#9D2C63\]{color:#F0A9CB}
+html[data-theme="dark"] .bg-\[\#F1ECFB\]{background-color:#2a2338}
+html[data-theme="dark"] .border-\[\#D9CCF2\]{border-color:#463a63}
+html[data-theme="dark"] .text-\[\#5B3FA0\]{color:#c2aef2}
