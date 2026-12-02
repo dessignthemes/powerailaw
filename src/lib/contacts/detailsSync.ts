@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { cleanDetails, layoutFor, type MatterDetails } from "@/lib/matters/details";
+import { cleanDetails, layoutFor, partyPeople, splitPartyNames, splitChanges, extraFields, partyPrefix, MAX_PARTIES, type MatterDetails, type PartySide } from "@/lib/matters/details";
 
 // Matter details ↔ Contacts (our client, the other side, vendors, opposing attorneys, who referred the client).
 // The people and companies in a matter's Details (realtors, attorneys, title
@@ -59,7 +59,14 @@ const keysOf = (g: Group) =>
     ? [`${g.prefix}Firm`, `${g.prefix}Name`, `${g.prefix}Email`, `${g.prefix}Phone`, `${g.prefix}Staff`, ...(g.prefix === "referral" ? ["referralType"] : [])]
     : g.kind === "company"
       ? [g.key]
-      : [`${g.prefix}Names`, `${g.prefix}Email`, `${g.prefix}Phone`, `${g.prefix}Address`];
+      : [
+          `${g.prefix}Names`,
+          `${g.prefix}Email`,
+          `${g.prefix}Phone`,
+          `${g.prefix}Address`,
+          // Buyer 2, 3… / Seller 2, 3…
+          ...(g.prefix === "buyer" || g.prefix === "seller" ? Array.from({ length: MAX_PARTIES - 1 }, (_, i) => extraFields(partyPrefix(g.prefix as PartySide, i + 2))).flat() : []),
+        ];
 
 import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
 import { clientCardForName } from "@/lib/contacts/toClientCard";
@@ -269,6 +276,74 @@ async function syncStaff(
 const partyKind = (name: string) =>
   /^estate of\b|\bestate$/i.test(name) ? "estate" : /\btrust\b/i.test(name) ? "trust" : /\b(llc|inc|corp|corporation|company|l\.?p\.?|bank|association)\b/i.test(name) ? "company" : "person";
 
+// Blanks on a client card filled from the matter (never overwrites).
+async function fillClient(orgId: string, clientId: string, v: { email: string | null; phone: string | null; address: string | null }) {
+  const { data } = await db().from("clients").select("email, phone, address").eq("id", clientId).eq("org_id", orgId).maybeSingle();
+  const cur = (data ?? {}) as { email?: string | null; phone?: string | null; address?: string | null };
+  const patch: Record<string, string> = {};
+  if (v.email && !cur.email) patch.email = v.email;
+  if (v.phone && !cur.phone) patch.phone = v.phone;
+  if (v.address && !cur.address) patch.address = v.address;
+  if (Object.keys(patch).length) await db().from("clients").update(patch).eq("id", clientId).eq("org_id", orgId);
+}
+
+// A client card's contact twin (kept in Contacts as a Client), so it can be linked to
+// other people (spouse, partner…). Made when needed.
+export async function twinContact(orgId: string, userId: string | null, clientId: string, create = true): Promise<string | null> {
+  const { data } = await db().from("contacts").select("id").eq("org_id", orgId).eq("client_id", clientId).limit(1);
+  const found = ((data ?? []) as { id: string }[])[0]?.id;
+  if (found || !create) return found ?? null;
+  const { data: cl } = await db().from("clients").select("name, type, email, phone, address").eq("id", clientId).eq("org_id", orgId).maybeSingle();
+  const c = cl as { name: string; type?: string | null; email?: string | null; phone?: string | null; address?: string | null } | null;
+  if (!c) return null;
+  const made = await insertContact(orgId, userId, {
+    kind: c.type === "Legal entity" ? "company" : "person",
+    name: c.name,
+    email: c.email ?? null,
+    phone: c.phone ?? null,
+    address: c.address ?? null,
+    category: "client",
+    client_id: clientId,
+  });
+  return made?.id ?? null;
+}
+
+// "Relationship to Buyer 1" (Spouse, Partner…) → the two are linked in Contacts, both ways.
+// An existing link between them is left as it is.
+const RELATION_LINK: Record<string, { type: string; back: string; note: string }> = {
+  spouse: { type: "spouse", back: "spouse", note: "" },
+  partner: { type: "partner", back: "partner", note: "" },
+  family: { type: "other", back: "other", note: "Family member" },
+  business_partner: { type: "business_partner", back: "business_partner", note: "" },
+  other: { type: "other", back: "other", note: "" },
+};
+async function linkRelations(orgId: string, userId: string | null, people: { prefix: string; name: string; relation: string }[], cardOf: Map<string, { contactId?: string; clientId?: string }>) {
+  const first = people[0];
+  if (!first) return;
+  const idOf = async (p: { prefix: string; name: string }) => {
+    const card = cardOf.get(p.prefix + "|" + p.name);
+    if (!card) return null;
+    return card.contactId ?? (card.clientId ? await twinContact(orgId, userId, card.clientId) : null);
+  };
+  for (const p of people.slice(1)) {
+    const rel = RELATION_LINK[p.relation];
+    if (!rel) continue;
+    try {
+      const [a, b] = [await idOf(first), await idOf(p)];
+      if (!a || !b || a === b) continue;
+      const { data: had, error } = await db().from("contact_links").select("id").eq("org_id", orgId).eq("contact_id", a).eq("related_id", b).limit(1);
+      if (error || had?.length) continue; // 0077 not run yet, or already linked
+      // A row (A → B, type) reads "B is A's <type>".
+      await db().from("contact_links").insert([
+        { org_id: orgId, contact_id: a, related_id: b, type: rel.type, note: rel.note, created_by: userId },
+        { org_id: orgId, contact_id: b, related_id: a, type: rel.back, note: rel.note, created_by: userId },
+      ]);
+    } catch (e) {
+      console.error("Linking co-buyers failed:", e);
+    }
+  }
+}
+
 export type SyncResult = { created: number; matched: number; linked: number; filled: number; people: number }; // people = names/companies found in Details
 
 // keys: only the groups these Details fields belong to (all groups when left out).
@@ -279,6 +354,20 @@ export async function syncDetailsWithContacts(orgId: string, userId: string | nu
   if (!matter || !("details" in matter)) return res;
   const details = cleanDetails(matter.details);
   const { side } = layoutFor({ matterCode: matter.matter_code, category: matter.category });
+  // Several buyers (or sellers) read from the documents into one box: each gets their
+  // own Buyer 1, 2… box. A box typed by hand is left for the Split button.
+  if (side && (!keys || keys.some((k) => /^(buyer|seller)Names$/.test(k)))) {
+    let split = false;
+    for (const ps of ["buyer", "seller"] as PartySide[]) {
+      const box = details[`${ps}Names`];
+      if (!box || box.manual) continue;
+      for (const [k, value] of Object.entries(splitChanges(details, ps))) {
+        details[k] = { value, source: box.source ?? null };
+        split = true;
+      }
+    }
+    if (split) await db().from("matters").update({ details }).eq("id", matterId).eq("org_id", orgId);
+  }
   // Our own client is in Clients already; the other side goes to Contacts.
   const ourParty = side ?? "client";
   const fills: MatterDetails = {};
@@ -402,74 +491,96 @@ export async function syncDetailsWithContacts(orgId: string, userId: string | nu
         if (g.prefix === "client" && ourParty !== "client") continue;
         const role = ours && g.prefix !== "client" ? `${g.role} (our client)` : g.role;
         const all = val(`${g.prefix}Names`);
-        // "Robert Klag, Alex Quinonez" → two people; "Smith and Sons LLC" stays one company.
-        const names = (partyKind(all) === "person" ? all.split(/,|;|\band\b|&/i) : [all]).map((x) => x.trim()).filter((x) => x.length > 1);
-        if (!names.length) continue;
-        res.people += names.length;
-        const one = names.length === 1;
+        const sideKey: PartySide | null = g.prefix === "buyer" || g.prefix === "seller" ? g.prefix : null;
+        // Everyone on this side, each with the email/phone typed in their own box.
+        // Several names written together in one box share it, so nobody gets it.
+        const together = splitPartyNames(all).length > 1;
+        const people = sideKey
+          ? partyPeople(details, sideKey).map((p) => (p.prefix === sideKey && together ? { ...p, email: "", phone: "" } : p))
+          : (partyKind(all) === "person" ? all.split(/,|;|\band\b|&/i) : [all])
+              .map((x) => x.trim())
+              .filter((x) => x.length > 1)
+              .map((name) => ({ prefix: g.prefix, name, email: "", phone: "", address: val(`${g.prefix}Address`), relation: "" }));
+        if (!people.length) continue;
+        if (!sideKey && people.length === 1) {
+          people[0].email = val(`${g.prefix}Email`);
+          people[0].phone = val(`${g.prefix}Phone`);
+        }
+        res.people += people.length;
+        const one = people.length === 1;
         const email = val(`${g.prefix}Email`).toLowerCase();
         const phone = val(`${g.prefix}Phone`);
         const address = val(`${g.prefix}Address`);
+        // Who each person became (for "Relationship to Buyer 1").
+        const cardOf = new Map<string, { contactId?: string; clientId?: string }>();
         // Our client: the matter's Client (at the top, next to Status) is set to the
         // matching client card, made from a matching contact card if needed.
         if (ours) {
-          const done = await assignClient(orgId, matterId, all, { email: isEmail(email) ? email : null, phone: phone || null, address: address || null, kind: partyKind(all) });
+          const done = await assignClient(orgId, matterId, all || people[0].name, { email: isEmail(email) ? email : null, phone: phone || null, address: address || null, kind: partyKind(all || people[0].name) });
           if (done) {
             if (done === "created") res.created++;
             else res.matched++;
             res.linked += done === "linked" || done === "created" ? 1 : 0;
             // One client: the client card is enough. Several (e.g. two buyers):
-            // each also gets their own contact card on the matter, below.
+            // each also gets their own client card on the matter, below.
             if (one) continue;
           }
         }
         // Several of our clients (e.g. two buyers): each gets a full client card,
         // linked to the matter with their role (like the matter's Client).
         if (ours && !one) {
-          for (const name of names.slice(0, 6)) {
-            const kind = partyKind(name);
-            const contact = kind === "person" ? await findPerson(orgId, name, null, null) : null;
-            const clientId = await clientCardForName(orgId, name, kind, contact && (contact as { category?: string | null }).category === "client" ? contact.id : null);
+          for (const p of people.slice(0, MAX_PARTIES + 2)) {
+            const kind = partyKind(p.name);
+            const contact = kind === "person" ? await findPerson(orgId, p.name, isEmail(p.email.toLowerCase()) ? p.email.toLowerCase() : null, null) : null;
+            const clientId = await clientCardForName(orgId, p.name, kind, contact && (contact as { category?: string | null }).category === "client" ? contact.id : null);
             if (!clientId) continue;
             res.matched++;
+            cardOf.set(p.prefix + "|" + p.name, { clientId });
+            await fillClient(orgId, clientId, { email: isEmail(p.email.toLowerCase()) ? p.email.toLowerCase() : null, phone: p.phone || null, address: p.address || null });
             const { data: on } = await db().from("matter_contacts").select("id").eq("org_id", orgId).eq("matter_id", matterId).eq("client_id", clientId).limit(1);
             if (!on?.length) {
               const r = await db().from("matter_contacts").insert({ org_id: orgId, matter_id: matterId, client_id: clientId, role, created_by: userId });
               if (!r.error) res.linked++;
             }
           }
+          await linkRelations(orgId, userId, people, cardOf);
           continue;
         }
-        for (const name of names.slice(0, 6)) {
-          const kind = partyKind(name);
+        for (const p of people.slice(0, MAX_PARTIES + 2)) {
+          const kind = partyKind(p.name);
+          const pEmail = isEmail(p.email.toLowerCase()) ? p.email.toLowerCase() : null;
           // Our client may already be a client record (Client Intake): use that, don't add a second card.
-          if (ours && (await isClientRecord(orgId, name))) {
+          if (ours && (await isClientRecord(orgId, p.name))) {
             res.matched++;
             continue;
           }
-          let c = kind === "person" ? await findPerson(orgId, name, one && isEmail(email) ? email : null, null) : await findCompany(orgId, name);
+          let c = kind === "person" ? await findPerson(orgId, p.name, pEmail, null) : await findCompany(orgId, p.name);
           if (c) {
             res.matched++;
-            if (one) await fillContact(orgId, c, { email: isEmail(email) ? email : null, phone: phone || null, address: address || null });
+            await fillContact(orgId, c, { email: pEmail, phone: p.phone || null, address: p.address || null });
           } else {
             c = await insertContact(orgId, userId, {
               kind,
-              name,
+              name: p.name,
               role,
-              email: one && isEmail(email) ? email : null,
-              phone: one ? phone || null : null,
-              address: address || null,
+              email: pEmail,
+              phone: p.phone || null,
+              address: p.address || null,
               category: ours ? "client" : "other",
             });
             if (c) res.created++;
           }
-          if (c && one) {
-            fill(`${g.prefix}Email`, c.email);
-            fill(`${g.prefix}Phone`, firstPhone(c));
-            fill(`${g.prefix}Address`, c.address ?? null);
+          if (c) cardOf.set(p.prefix + "|" + p.name, { contactId: c.id });
+          // Blanks in this person's own box, from their contact card.
+          const ownBox = p.prefix !== g.prefix || !together;
+          if (c && ownBox) {
+            fill(`${p.prefix}Email`, c.email);
+            fill(`${p.prefix}Phone`, firstPhone(c));
+            if (p.prefix === g.prefix) fill(`${p.prefix}Address`, c.address ?? null);
           }
           if (c && (await linkToMatter(orgId, userId, matterId, c.id, role))) res.linked++;
         }
+        await linkRelations(orgId, userId, people, cardOf);
       }
     } catch (e) {
       console.error(`Details → Contacts (${g.kind === "company" ? g.key : g.kind === "team" ? g.company : g.prefix}) failed:`, e);
