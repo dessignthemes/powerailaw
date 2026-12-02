@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { usDate, type KeyDatesState } from "@/lib/matters/keyDates";
-import type { MatterDetails } from "@/lib/matters/details";
+import { partyNames, type MatterDetails } from "@/lib/matters/details";
 
 // The firm's Contingency Dates Letter (src/templates/contingency-dates-letter.docx,
 // converted from the firm's own LEAP letter by scripts/build_contingency_template.py).
@@ -50,8 +50,8 @@ export function letterValues(
     ADDRESSEE: opts.client?.addressee ?? "",
     ADDRESS: (opts.client?.addressLines ?? []).join("\n"),
     DEAR: opts.client?.dear ?? "",
-    SELLER_LAST: lastNames(v("sellerNames") || f.sellers?.join(", ")),
-    BUYER_LAST: lastNames(v("buyerNames") || f.buyers?.join(", ")),
+    SELLER_LAST: lastNames(partyNames(details, "seller") || f.sellers?.join(", ")),
+    BUYER_LAST: lastNames(partyNames(details, "buyer") || f.buyers?.join(", ")),
     PROPERTY: v("property") || f.property || "",
     FILE_NO: opts.fileNo,
     AR_DATE: usDate(d.attorneyReviewCompleted?.date),

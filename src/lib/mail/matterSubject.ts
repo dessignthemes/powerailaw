@@ -1,4 +1,4 @@
-import { layoutFor, type MatterDetails } from "@/lib/matters/details";
+import { layoutFor, partyNames, type MatterDetails } from "@/lib/matters/details";
 
 // The subject a new email on a matter starts with:
 //   Purchase (REP): "Maciejewski from Klag & Quinonez: 205 Arizona Drive, Brick, NJ 08723 - REP-2026-3718"
@@ -42,8 +42,8 @@ export function matterEmailSubject(
   const v = (k: string) => details?.[k]?.value?.trim() ?? "";
   const tail = number ? ` - ${number}` : "";
   if (side) {
-    const buyer = lastNames(v("buyerNames"));
-    const seller = lastNames(v("sellerNames"));
+    const buyer = lastNames(details ? partyNames(details, "buyer") : "");
+    const seller = lastNames(details ? partyNames(details, "seller") : "");
     const address = v("property");
     const [ours, word, other] = side === "buyer" ? [buyer, "from", seller] : [seller, "to", buyer];
     const parties = ours && other ? `${ours} ${word} ${other}` : ours || other;

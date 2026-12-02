@@ -1,6 +1,8 @@
 // Matter details: the parties, property and contract figures each matter type needs.
 // Purchase (REP): our client is the buyer. Sale (RES): our client is the seller.
 
+import { normPerson, samePersonLoose } from "@/lib/contacts/names";
+
 export type DetailKind = "text" | "money" | "email" | "phone" | "names";
 export type DetailField = { key: string; label: string; kind?: DetailKind; placeholder?: string };
 export type DetailSection = { id: string; title: string; client?: boolean; fields: DetailField[] };
@@ -169,7 +171,7 @@ export function estimateToClose(d: MatterDetails): string | null {
 export function cleanDetails(input: unknown): MatterDetails {
   const out: MatterDetails = {};
   if (!input || typeof input !== "object") return out;
-  for (const [k, v] of Object.entries(input as Record<string, unknown>).slice(0, 120)) {
+  for (const [k, v] of Object.entries(input as Record<string, unknown>).slice(0, 200)) {
     if (!/^[a-zA-Z0-9]{1,40}$/.test(k) || !v || typeof v !== "object") continue;
     const x = v as Record<string, unknown>;
     const value = typeof x.value === "string" ? x.value.trim().slice(0, 500) : "";
@@ -177,4 +179,82 @@ export function cleanDetails(input: unknown): MatterDetails {
     out[k] = { value, source: typeof x.source === "string" ? x.source.slice(0, 200) : null, ...(x.manual === true ? { manual: true } : {}) };
   }
   return out;
+}
+
+// ── Several buyers / sellers ─────────────────────────────────────────────────
+// Buyer 1 is the Buyer section's own fields (buyerNames…). Buyer 2…6 each have
+// their own name, email, phone, address and relationship to Buyer 1:
+// buyer2Names, buyer2Email, buyer2Phone, buyer2Address, buyer2Relation (same for sellers).
+
+export type PartySide = "buyer" | "seller";
+export const MAX_PARTIES = 6;
+export const PARTY_RELATIONS: { value: string; label: string }[] = [
+  { value: "spouse", label: "Spouse" },
+  { value: "partner", label: "Partner (not married)" },
+  { value: "family", label: "Family member" },
+  { value: "business_partner", label: "Business partner" },
+  { value: "other", label: "Other" },
+];
+// How co-buyers take title (shown once there are two or more buyers).
+export const VESTING_OPTIONS = ["Tenants by the entirety (married only)", "Joint tenants with right of survivorship", "Tenants in common"];
+export const VESTING_KEY = "titleVesting";
+
+export const partyPrefix = (side: PartySide, n: number) => (n <= 1 ? side : `${side}${n}`);
+export const extraFields = (prefix: string) => [`${prefix}Names`, `${prefix}Email`, `${prefix}Phone`, `${prefix}Address`, `${prefix}Relation`];
+export const EXTRA_PARTY_KEYS = (["buyer", "seller"] as PartySide[]).flatMap((side) =>
+  Array.from({ length: MAX_PARTIES - 1 }, (_, i) => extraFields(partyPrefix(side, i + 2))).flat()
+);
+
+const isCompanyName = (name: string) => /^estate of\b|\bestate$|\btrust\b|\b(llc|inc|corp|corporation|company|l\.?p\.?|bank|association)\b/i.test(name);
+// "William F Pivetz, Remi Barret" / "Joe & Ann Smith" → each person; a company or trust stays whole.
+export function splitPartyNames(all: string): string[] {
+  const t = all.trim();
+  if (!t) return [];
+  if (isCompanyName(t)) return [t];
+  const parts = t.split(/,|;|&|\band\b/i).map((x) => x.trim()).filter((x) => x.length > 1);
+  // "Joe & Ann Smith": the first name alone gets the shared family name.
+  if (parts.length === 2 && !parts[0].includes(" ") && parts[1].includes(" ")) parts[0] = `${parts[0]} ${parts[1].split(/\s+/).pop()}`;
+  return parts;
+}
+
+// The highest Buyer/Seller number in use (1 when only the main section is used).
+export function partyCount(d: MatterDetails, side: PartySide): number {
+  let n = 1;
+  for (let i = 2; i <= MAX_PARTIES; i++) if (extraFields(partyPrefix(side, i)).some((k) => d[k]?.value)) n = i;
+  return n;
+}
+
+export type PartyPerson = { prefix: string; name: string; email: string; phone: string; address: string; relation: string };
+// Everyone on one side: the names in Buyer 1's box (several when written together),
+// then Buyer 2, 3… Email and phone belong to the box they were typed in.
+export function partyPeople(d: MatterDetails, side: PartySide): PartyPerson[] {
+  const v = (k: string) => d[k]?.value?.trim() ?? "";
+  const out: PartyPerson[] = [];
+  const first = splitPartyNames(v(`${side}Names`));
+  first.forEach((name, i) =>
+    out.push({ prefix: side, name, email: i === 0 ? v(`${side}Email`) : "", phone: i === 0 ? v(`${side}Phone`) : "", address: v(`${side}Address`), relation: "" })
+  );
+  for (let i = 2; i <= MAX_PARTIES; i++) {
+    const p = partyPrefix(side, i);
+    const name = v(`${p}Names`);
+    if (name) out.push({ prefix: p, name, email: v(`${p}Email`), phone: v(`${p}Phone`), address: v(`${p}Address`) || v(`${side}Address`), relation: v(`${p}Relation`) });
+  }
+  return out;
+}
+// "William F Pivetz, Remi Barret" — every buyer (or seller), for letters and subjects.
+export const partyNames = (d: MatterDetails, side: PartySide) => partyPeople(d, side).map((p) => p.name).join(", ");
+
+// Buyer 1's box holds several names: Buyer 1 keeps the first (and the email and
+// phone), the others move to the next free Buyer 2, 3… boxes. {} when nothing to split.
+export function splitChanges(d: MatterDetails, side: PartySide): Record<string, string> {
+  const names = splitPartyNames(d[`${side}Names`]?.value ?? "");
+  if (names.length < 2) return {};
+  // Already in a Buyer 2, 3… box (a second reading of the documents): not added twice.
+  const taken = Array.from({ length: MAX_PARTIES - 1 }, (_, i) => normPerson(d[`${partyPrefix(side, i + 2)}Names`]?.value ?? "")).filter(Boolean);
+  const rest = names.slice(1).filter((n) => !taken.some((t) => samePersonLoose(t, normPerson(n))));
+  const free = Array.from({ length: MAX_PARTIES - 1 }, (_, i) => partyPrefix(side, i + 2)).filter((p) => !d[`${p}Names`]?.value);
+  if (free.length < rest.length) return {}; // not enough room: leave it as it is
+  const changes: Record<string, string> = { [`${side}Names`]: names[0] };
+  rest.forEach((name, i) => (changes[`${free[i]}Names`] = name));
+  return changes;
 }
