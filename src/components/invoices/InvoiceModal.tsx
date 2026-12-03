@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Loader2, Plus, Trash2 } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import { type Invoice, type InvoiceLine, money, todayIso, addDays, readJson } from "@/components/invoices/shared";
@@ -31,6 +31,22 @@ export default function InvoiceModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const matter = matters.find((m) => m.id === matterId) ?? null;
+
+  // Due date: the firm's invoice term (AI Accountant → Settings), unless changed here.
+  const dueTouched = useRef(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/accounting-settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { settings?: { invoiceTermDays?: number } } | null) => {
+        const days = d?.settings?.invoiceTermDays;
+        if (live && typeof days === "number" && !dueTouched.current) setDueDate(addDays(issueDate, days));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [issueDate]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
@@ -196,7 +212,15 @@ export default function InvoiceModal({
                 </label>
                 <label className="flex flex-col gap-1">
                   <span className="text-[12.5px] text-muted">Due date</span>
-                  <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={input} />
+                  <input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => {
+                      dueTouched.current = true;
+                      setDueDate(e.target.value);
+                    }}
+                    className={input}
+                  />
                 </label>
                 <label className="flex flex-col gap-1 sm:col-span-3">
                   <span className="text-[12.5px] text-muted">Note on the invoice (optional)</span>

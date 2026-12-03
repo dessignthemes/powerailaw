@@ -10,12 +10,14 @@ import LedgerEntryModal, { type EntryType } from "@/components/accounting/Ledger
 import { money, shortDate, todayIso, readJson, type Invoice } from "@/components/invoices/shared";
 import { frameOuter, frameInner, frameTitle, smallBtnB } from "@/lib/ui";
 import { counts, round2, type LedgerEntry } from "@/lib/accounting/ledger";
+import { codeLabel, type ActivityCode } from "@/lib/accounting/settings";
 
 type Data = {
   trust: { entries: LedgerEntry[]; balance: number; uncleared: number; available: number };
   operating: { entries: LedgerEntry[] };
   invoices: Invoice[];
   time: { unbilledMinutes: number; unbilledValue: number; billedValue: number };
+  aging?: [number, number, number];
 };
 type Sub = "time" | "operating" | "trust" | "summary";
 
@@ -254,7 +256,8 @@ function Trust({ data, name, onEntry, onChanged }: { data: Data | null; name: st
   );
 }
 
-function aging(invoices: Invoice[]) {
+// Owed, by how old the invoice is (aging periods from AI Accountant → Settings).
+function aging(invoices: Invoice[], [p1, p2, p3]: [number, number, number]) {
   const today = todayIso();
   const days = (iso: string) => Math.floor((Date.parse(`${today}T12:00:00`) - Date.parse(`${iso}T12:00:00`)) / 86400000);
   const b = { current: 0, d30: 0, d60: 0, d90: 0 };
@@ -262,9 +265,9 @@ function aging(invoices: Invoice[]) {
     if (i.status !== "unpaid" && i.status !== "partial") continue;
     const owed = i.total - i.amountPaid;
     const d = days(i.issueDate);
-    if (d > 90) b.d90 += owed;
-    else if (d > 60) b.d60 += owed;
-    else if (d > 30) b.d30 += owed;
+    if (d > p3) b.d90 += owed;
+    else if (d > p2) b.d60 += owed;
+    else if (d > p1) b.d30 += owed;
     else b.current += owed;
   }
   return b;
@@ -273,7 +276,9 @@ function aging(invoices: Invoice[]) {
 function Summary({ data }: { data: Data | null }) {
   if (!data) return <Loading />;
   const b = billedOf(data.invoices);
-  const a = aging(data.invoices);
+  const periods = data.aging ?? [30, 60, 90];
+  const a = aging(data.invoices, periods);
+  const currentLabel = `Current (0–${periods[0]} days)`;
   const ops = data.operating.entries.filter(counts);
   const costs = round2(ops.filter((e) => e.kind === "expense" && e.category === "client_costs").reduce((n, e) => n + e.amount, 0));
   const lastInv = [...b.issued].sort((x, y) => y.issueDate.localeCompare(x.issueDate))[0];
@@ -284,14 +289,14 @@ function Summary({ data }: { data: Data | null }) {
       <Panel title={<><Wallet size={13} strokeWidth={1.75} /> Operating account · receivables</>}>
         <div className="text-[13.5px]">
           {[
-            ["Current (0–30 days)", a.current],
-            ["Over 30 days", a.d30],
-            ["Over 60 days", a.d60],
-            ["Over 90 days", a.d90],
+            [currentLabel, a.current],
+            [`Over ${periods[0]} days`, a.d30],
+            [`Over ${periods[1]} days`, a.d60],
+            [`Over ${periods[2]} days`, a.d90],
           ].map(([l, v]) => (
             <div key={l as string} className={row}>
               <span>{l}</span>
-              <span className={`tabular-nums ${(v as number) > 0 && l !== "Current (0–30 days)" ? "text-[#B42318]" : ""}`}>{money(v as number)}</span>
+              <span className={`tabular-nums ${(v as number) > 0 && l !== currentLabel ? "text-[#B42318]" : ""}`}>{money(v as number)}</span>
             </div>
           ))}
           <div className={`${row} font-semibold bg-[#FBFAF8]`}>
@@ -367,14 +372,33 @@ function TimeEntryModal({ matterId, onClose, onSaved }: { matterId: string; onCl
   const [billable, setBillable] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [codes, setCodes] = useState<ActivityCode[]>([]);
+  const [code, setCode] = useState("");
+  const [unit, setUnit] = useState(0);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/accounting-settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { codes?: ActivityCode[]; settings?: { minutesPerUnit?: number } } | null) => {
+        if (!live || !d) return;
+        setCodes((d.codes ?? []).filter((c) => c.kind === "time" && c.active));
+        setUnit(d.settings?.minutesPerUnit ?? 0);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   async function save() {
     setBusy(true);
     setError(null);
+    const c = codes.find((x) => x.id === code);
+    const text = c ? `${codeLabel(c)}${description.trim() ? `: ${description.trim()}` : ""}` : description;
     try {
       await fetch("/api/time-entries", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matterId, date, minutes: Math.round(Number(hours) * 60), description, billable }),
+        body: JSON.stringify({ matterId, date, minutes: Math.round(Number(hours) * 60), description: text, billable }),
       }).then(readJson);
       onSaved();
     } catch (e) {
@@ -402,6 +426,20 @@ function TimeEntryModal({ matterId, onClose, onSaved }: { matterId: string; onCl
             <input type="number" min={0} step="0.1" value={hours} onChange={(e) => setHours(e.target.value)} className={input} placeholder="0.5" autoFocus />
           </div>
         </div>
+        {unit > 1 && <p className="text-[12px] text-muted mt-1">Rounded up to {unit}-minute units ({(unit / 60).toFixed(1)} h), as set in AI Accountant → Settings.</p>}
+        {codes.length > 0 && (
+          <>
+            <label className="block text-[12.5px] text-muted mb-1 mt-3">Activity code (optional)</label>
+            <select value={code} onChange={(e) => setCode(e.target.value)} className={input}>
+              <option value="">No code</option>
+              {codes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {codeLabel(c)}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label className="block text-[12.5px] text-muted mb-1 mt-3">What was done</label>
         <input value={description} onChange={(e) => setDescription(e.target.value)} className={input} placeholder="e.g. Reviewed contract, called client" />
         <label className="flex items-center gap-2 text-[13px] mt-3">
