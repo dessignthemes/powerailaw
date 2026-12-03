@@ -2,7 +2,8 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentOrgId } from "@/lib/data/org";
 import type { Matter } from "@/components/NewMatterModal";
-import { NUMBER_PATTERN, cleanCode, cleanNumber, formatMatterNumber, isValidCode } from "@/lib/matters/numbering";
+import { NUMBER_PATTERN, buildNumber, cleanCode, cleanNumber, codeFromNumber, isValidCode, type NumberFormat } from "@/lib/matters/numbering";
+import { assignArchiveNumber, firmDate, getNumbering } from "@/lib/data/matterNumbering";
 import { getSessionUserId } from "@/lib/auth";
 import { notifyAssigned } from "@/lib/data/notifications";
 
@@ -40,6 +41,7 @@ type MatterRow = {
   matter_code?: string | null;
   matter_number?: string | null;
   matter_seq?: number | null;
+  archive_number?: string | null;
   not_proceeding_reason?: string | null;
   closed_at?: string | null;
   status_changed_at?: string | null;
@@ -69,6 +71,7 @@ function toMatter(row: MatterRow, emails?: Map<string, string>): Matter {
     matterCode: row.matter_code ?? null,
     matterNumber: row.matter_number ?? null,
     matterSeq: row.matter_seq ?? null,
+    archiveNumber: row.archive_number ?? null,
     openDate: (row as { open_date?: string | null }).open_date ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -157,23 +160,19 @@ async function highestNumber(orgId: string): Promise<number> {
   return max;
 }
 
+// The firm's year and month, and its matter-number format (Administration →
+// Matter numbering). The next number is never below "Last number" + 1.
 async function firmYearAndStart(orgId: string) {
-  const { data: org } = await createAdminClient().from("organizations").select("*").eq("id", orgId).maybeSingle();
-  const o = (org ?? {}) as { timezone?: string; matter_number_start?: number };
-  let year = new Date().getFullYear();
-  try {
-    year = Number(new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: o.timezone || "America/New_York" }).format(new Date()));
-  } catch {
-    /* unknown timezone: keep server year */
-  }
-  return { year, start: Number(o.matter_number_start ?? 1) || 1 };
+  const n = await getNumbering(orgId);
+  const { year, month } = firmDate(n.tz);
+  return { year, month, start: n.matter.last + 1, format: n.matter };
 }
 
-// Next running number and the current year (for the preview in New matter).
-export async function nextMatterNumber(): Promise<{ next: number; year: number }> {
+// Next running number, the date and the format (for the preview in New matter).
+export async function nextMatterNumber(): Promise<{ next: number; year: number; month: number; auto: boolean; format: NumberFormat }> {
   const orgId = await getCurrentOrgId();
-  const [last, { year, start }] = await Promise.all([highestNumber(orgId), firmYearAndStart(orgId)]);
-  return { next: Math.max(last + 1, start), year };
+  const [last, { year, month, start, format }] = await Promise.all([highestNumber(orgId), firmYearAndStart(orgId)]);
+  return { next: Math.max(last + 1, start), year, month, auto: format.auto, format };
 }
 
 // Whether a matter number is already used in this firm (except one matter).
@@ -186,14 +185,14 @@ export async function matterNumberTaken(raw: string, exceptId?: string | null) {
 }
 
 // A number someone typed instead of the next one: right format and not in use.
-async function checkOwnNumber(orgId: string, raw: unknown, exceptId?: string) {
+async function checkOwnNumber(orgId: string, raw: unknown, exceptId?: string, fallbackCode?: string) {
   const number = cleanNumber(raw);
-  if (!NUMBER_PATTERN.test(number)) throw new MatterInputError("Type the matter number like REP-2026-3709.");
+  if (!NUMBER_PATTERN.test(number)) throw new MatterInputError("Type the matter number like REP-2026-3709 (letters, numbers and dashes).");
   let q = createAdminClient().from("matters").select("id").eq("org_id", orgId).eq("matter_number", number).limit(1);
   if (exceptId) q = q.neq("id", exceptId);
   const { data } = await q;
   if (data?.length) throw new MatterInputError(`${number} is already used by another matter. Choose a different number.`);
-  return { number, code: number.split("-")[0] };
+  return { number, code: codeFromNumber(number) ?? (fallbackCode && isValidCode(fallbackCode) ? cleanCode(fallbackCode) : null) };
 }
 
 // Saves with a matter number: the one typed, or the next after the highest.
@@ -204,19 +203,20 @@ async function saveNumbered<T>(
   code: string,
   own: unknown,
   exceptId: string | undefined,
-  save: (n: { matter_number: string; matter_code: string }) => PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>
+  save: (n: { matter_number: string; matter_code: string | null; matter_seq?: number }) => PromiseLike<{ data: T | null; error: { code?: string; message?: string } | null }>
 ) {
   if (own) {
-    const n = await checkOwnNumber(orgId, own, exceptId);
+    const n = await checkOwnNumber(orgId, own, exceptId, code);
     const res = await save({ matter_number: n.number, matter_code: n.code });
     if (res.error?.code === "23505") throw new MatterInputError(`${n.number} is already used by another matter. Choose a different number.`);
     return res;
   }
-  const { year, start } = await firmYearAndStart(orgId);
+  const { year, month, start, format } = await firmYearAndStart(orgId);
+  if (!format.auto) throw new MatterInputError("Automatic matter numbering is turned off (Administration → Matter numbering). Click Change and type the matter number.");
   let res: { data: T | null; error: { code?: string; message?: string } | null } = { data: null, error: null };
   for (let attempt = 0; attempt < 5; attempt++) {
     const next = Math.max((await highestNumber(orgId)) + 1, start) + attempt;
-    res = await save({ matter_number: formatMatterNumber(code, year, next), matter_code: code });
+    res = await save({ matter_number: buildNumber(format, { code, year, month, seq: next }), matter_code: code || null, matter_seq: next });
     if (res.error?.code !== "23505") return res;
   }
   return res;
@@ -269,6 +269,11 @@ export async function updateMatterRow(id: string, matter: Matter): Promise<Matte
     const r2 = await run({ not_proceeding_reason: (matter.notProceedingReason ?? "").trim().slice(0, 1000) || null });
     if (!r2.error && r2.data) data = r2.data;
   }
+  // Closing gives the matter its archive number (Administration → Matter numbering).
+  if (prevStatus !== "Closed" && matter.status === "Closed") {
+    const archive = await assignArchiveNumber(orgId, id);
+    if (archive) (data as MatterRow).archive_number = archive;
+  }
   const saved = toMatter(data as MatterRow, emails);
   // Closing (or Not proceeding) updates the matter's workflow card too.
   if (prevStatus && prevStatus !== matter.status) {
@@ -301,7 +306,9 @@ export async function renumberMatter(id: string, raw: unknown): Promise<Matter> 
   const orgId = await getCurrentOrgId();
   const n = await checkOwnNumber(orgId, raw, id);
   const supabase = createAdminClient();
-  const { data, error } = await supabase.from("matters").update({ matter_number: n.number, matter_code: n.code, updated_at: new Date().toISOString() }).eq("id", id).eq("org_id", orgId).select("*").maybeSingle();
+  const { data, error } = await supabase
+    .from("matters")
+    .update({ matter_number: n.number, ...(n.code ? { matter_code: n.code } : {}), updated_at: new Date().toISOString() }).eq("id", id).eq("org_id", orgId).select("*").maybeSingle();
   if (error?.code === "23505") throw new MatterInputError(`${n.number} is already used by another matter. Choose a different number.`);
   if (error) {
     if (missingNumberCols(error)) throw new MatterInputError("Matter numbers need a database update first (migration 0025).");

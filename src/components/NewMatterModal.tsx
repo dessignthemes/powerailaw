@@ -26,7 +26,7 @@ import { GenericDropdown } from "@/components/NewTaskModal";
 import NewClientModal, { Client, getInitials, getAvatarColor } from "@/components/NewClientModal";
 import PracticeAreaList from "@/components/matters/PracticeAreaList";
 import { PRACTICE_AREAS_SORTED, type PracticeArea } from "@/lib/matters/practiceAreas";
-import { SUGGESTED_CODES, cleanCode, isValidCode, formatMatterNumber, NUMBER_PATTERN, cleanNumber } from "@/lib/matters/numbering";
+import { SUGGESTED_CODES, cleanCode, isValidCode, buildNumber, codeFromNumber, NUMBER_PATTERN, cleanNumber, type NumberFormat } from "@/lib/matters/numbering";
 import FlatFeePicker from "@/components/billing/FlatFeePicker";
 
 // Alphabetical by name, ignoring titles ("Mr. Adam Nowak" sorts under A).
@@ -58,6 +58,7 @@ export type Matter = {
   // number is given by the database when the matter is saved.
   matterCode?: string | null;
   matterNumber?: string | null;
+  archiveNumber?: string | null; // given when the matter is closed (Administration → Matter numbering)
   matterSeq?: number | null;
   openDate?: string | null; // "Open date" in the matter's details (read only here)
   notProceedingReason?: string | null; // why the client didn't go ahead (optional)
@@ -181,20 +182,25 @@ export default function NewMatterModal({
   // New matters (and older matters without a number) pick a type + abbreviation.
   const needsNumber = !numbered;
   const codeOk = isValidCode(matterCode);
-  const [nextNo, setNextNo] = useState<{ next: number; year: number } | null>(null);
+  // Your own number instead of the next one (null = use the next number).
+  const [ownNumber, setOwnNumber] = useState<string | null>(null);
+  const [nextNo, setNextNo] = useState<{ next: number; year: number; month: number; auto: boolean; format: NumberFormat | null } | null>(null);
   useEffect(() => {
     if (!needsNumber) return;
     let live = true;
     fetch("/api/matters/next-number")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => live && d && typeof d.next === "number" && setNextNo({ next: d.next, year: d.year }))
+      .then((d) => {
+        if (!live || !d || typeof d.next !== "number") return;
+        setNextNo({ next: d.next, year: d.year, month: d.month ?? new Date().getMonth() + 1, auto: d.auto !== false, format: d.format ?? null });
+        // Automatic numbering off (Administration → Matter numbering): type the number.
+        if (d.auto === false) setOwnNumber((v) => v ?? "");
+      })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [needsNumber]);
-  // Your own number instead of the next one (null = use the next number).
-  const [ownNumber, setOwnNumber] = useState<string | null>(null);
   const own = ownNumber === null ? null : cleanNumber(ownNumber);
   const ownOk = own !== null && NUMBER_PATTERN.test(own);
   const [taken, setTaken] = useState<{ number: string; taken: boolean } | null>(null);
@@ -217,7 +223,9 @@ export default function NewMatterModal({
   const ownChecked = own !== null && taken?.number === own;
   const ownFree = ownOk && ownChecked && !taken?.taken;
   const numberOk = ownNumber === null ? (isEdit ? !matterCode || codeOk : codeOk) : ownFree;
-  const suggested = codeOk && nextNo ? formatMatterNumber(cleanCode(matterCode), nextNo.year, nextNo.next) : "";
+  const fmt = (n: { next: number; year: number; month: number; format: NumberFormat | null }) =>
+    n.format ? buildNumber(n.format, { code: cleanCode(matterCode), year: n.year, month: n.month, seq: n.next }) : `${cleanCode(matterCode)}-${n.year}-${String(n.next).padStart(4, "0")}`;
+  const suggested = codeOk && nextNo && nextNo.auto ? fmt(nextNo) : "";
   const canSave = !!title.trim() && (isEdit ? numberOk : !!category && numberOk);
 
   const [statusOpen, setStatusOpen] = useState(false);
@@ -334,7 +342,7 @@ export default function NewMatterModal({
       hourlyRate: hourlyRate ? Number(hourlyRate) : null,
       assignedTo: matter?.assignedTo ?? null,
       privateNotes: matter?.privateNotes ?? "",
-      matterCode: numbered ? matter?.matterCode ?? null : own && ownOk ? own.split("-")[0] : codeOk ? cleanCode(matterCode) : null,
+      matterCode: numbered ? matter?.matterCode ?? null : own && ownOk ? codeFromNumber(own) ?? (codeOk ? cleanCode(matterCode) : null) : codeOk ? cleanCode(matterCode) : null,
       matterNumber: numbered ? matter?.matterNumber ?? null : own && ownOk ? own : null,
       matterSeq: matter?.matterSeq ?? null,
       createdAt: matter?.createdAt ?? new Date().toISOString(),
@@ -404,19 +412,21 @@ export default function NewMatterModal({
                     <div className="flex flex-wrap items-center gap-2">
                       <span>Matter number:</span>
                       <input
-                        autoFocus
+                        autoFocus={nextNo?.auto !== false}
                         value={ownNumber}
                         onChange={(e) => setOwnNumber(cleanNumber(e.target.value))}
                         placeholder="e.g. REP-2026-3709"
                         aria-label="Your own matter number"
                         className="w-[170px] bg-white border border-line rounded-full px-3 py-1 text-[13px] font-semibold tracking-wide text-ink outline-none"
                       />
-                      <button type="button" onClick={() => setOwnNumber(null)} className="underline underline-offset-2 hover:text-ink">
-                        Use the next number{suggested ? ` (${suggested})` : ""}
-                      </button>
+                      {nextNo?.auto !== false && (
+                        <button type="button" onClick={() => setOwnNumber(null)} className="underline underline-offset-2 hover:text-ink">
+                          Use the next number{suggested ? ` (${suggested})` : ""}
+                        </button>
+                      )}
                     </div>
                     {own && !ownOk ? (
-                      <span className="text-[#B4232C]">Type it like REP-2026-3709.</span>
+                      <span className="text-[#B4232C]">Use letters, numbers and dashes, like REP-2026-3709.</span>
                     ) : ownChecked && taken?.taken ? (
                       <span className="text-[#B4232C]">{own} is already used by another matter.</span>
                     ) : ownFree ? (
@@ -431,7 +441,7 @@ export default function NewMatterModal({
                   <>
                     Matter number:{" "}
                     <span className="font-semibold text-ink">
-                      {nextNo ? formatMatterNumber(cleanCode(matterCode), nextNo.year, nextNo.next) : `${cleanCode(matterCode)}-${new Date().getFullYear()}-…`}
+                      {nextNo ? fmt(nextNo) : `${cleanCode(matterCode)}-${new Date().getFullYear()}-…`}
                     </span>{" "}
                     (given when you click {isEdit ? "Save" : "Create"}) ·{" "}
                     <button type="button" onClick={() => setOwnNumber(suggested || `${cleanCode(matterCode)}-${nextNo?.year ?? new Date().getFullYear()}-`)} className="underline underline-offset-2 hover:text-ink">
