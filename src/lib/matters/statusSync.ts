@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { cleanChecklist, type TaskChecklist } from "@/lib/checklist";
+import { assignArchiveNumber } from "@/lib/data/matterNumbering";
 
 // The matter's status and its workflow card stay in step, both ways:
 //  • Workflow → status: ticking "File Completed" (or every step) closes the matter;
@@ -40,6 +41,7 @@ export async function statusFromSteps(orgId: string, task: { matterId?: string |
   const extra: Record<string, unknown> = { status_changed_at: now, ...(next === "Closed" ? { closed_at: now } : {}) };
   let r = await db().from("matters").update({ ...patch, ...extra }).eq("id", task.matterId).eq("org_id", orgId);
   if (r.error) r = await db().from("matters").update(patch).eq("id", task.matterId).eq("org_id", orgId); // before migration 0072
+  if (!r.error && next === "Closed") await assignArchiveNumber(orgId, task.matterId); // Administration → Matter numbering
   return r.error ? null : next;
 }
 

@@ -4,6 +4,7 @@ import { useState } from "react";
 import AiUsagePanel from "@/components/admin/AiUsagePanel";
 import NotificationsPanel from "@/components/admin/NotificationsPanel";
 import PaymentsPanel from "@/components/admin/PaymentsPanel";
+import MatterNumberingPanel from "@/components/admin/MatterNumberingPanel";
 import TeamMembers from "@/components/TeamMembers";
 import { createPortal } from "react-dom";
 import {
@@ -16,6 +17,7 @@ import {
   Trash2,
   Mail,
   CreditCard as CardIcon,
+  Hash,
 } from "lucide-react";
 
 const navItems = [
@@ -38,6 +40,13 @@ const navItems = [
     label: "Email notifications",
     sub: "Morning check-in, task emails",
     icon: Mail,
+    group: "THE FIRM",
+  },
+  {
+    key: "numbering",
+    label: "Matter numbering",
+    sub: "Matter and archive numbers",
+    icon: Hash,
     group: "THE FIRM",
   },
   {
@@ -406,6 +415,8 @@ export default function AdminModal({
             {page === "emails" && <NotificationsPanel />}
 
             {page === "payments" && <PaymentsPanel />}
+
+            {page === "numbering" && <MatterNumberingPanel />}
 
             {page === "log" && (
               <>
