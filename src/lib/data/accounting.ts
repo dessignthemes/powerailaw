@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentOrgId } from "@/lib/data/org";
 import { getSessionUser } from "@/lib/auth";
 import { CAT, type Txn } from "@/lib/accounting/core";
+import { trustGuard } from "@/lib/data/ledger";
 
 export const RECEIPTS_BUCKET = "accounting-receipts";
 export const ACCOUNTING_MIGRATION = "0017_ai_accountant.sql";
@@ -170,6 +171,22 @@ export async function updateTxn(id: string, body: unknown): Promise<Txn> {
   ) {
     throw new AcctError(400, PAYMENT_LOCKED);
   }
+  // Trust register entries keep their amount, date and direction (void and re-enter instead).
+  const tg = await trustGuard(orgId, id);
+  if (tg && !tg.unreviewedImport) {
+    const was = (await createAdminClient().from("acct_transactions").select("amount, txn_date, kind, account, matter_id").eq("id", id).eq("org_id", orgId).maybeSingle()).data as
+      | { amount: number; txn_date: string; kind: string; account: string; matter_id: string | null }
+      | null;
+    if (
+      was &&
+      ((v.amount !== undefined && Math.abs(v.amount - Number(was.amount)) > 0.001) ||
+        (v.date !== undefined && v.date !== was.txn_date) ||
+        (v.kind !== undefined && v.kind !== was.kind) ||
+        (v.account !== undefined && v.account !== was.account) ||
+        ((tg.reconciled || tg.voided) && v.matterId !== undefined && v.matterId !== was.matter_id))
+    )
+      throw new AcctError(400, "This is on the trust register, so its amount, date and type can't be changed. Void it on the trust register and enter it again.");
+  }
   receiptBelongs(v.receiptPath, orgId);
   await checkLinks(orgId, v);
   const { data, error } = await createAdminClient()
@@ -205,6 +222,8 @@ export async function bulkUpdate(ids: string[], body: unknown): Promise<number> 
 export async function deleteTxn(id: string) {
   const { orgId } = await ctx();
   if (await invoicePaymentOf(orgId, id)) throw new AcctError(400, "This was recorded as a payment on an invoice, so it can't be deleted here.");
+  const tg = await trustGuard(orgId, id);
+  if (tg && !tg.unreviewedImport) throw new AcctError(400, "Trust entries are never deleted. Void it on the trust register instead (it stays there, crossed out, with the reason).");
   const s = createAdminClient();
   const { data } = await s.from("acct_transactions").delete().eq("id", id).eq("org_id", orgId).select("receipt_path").maybeSingle();
   if (data?.receipt_path) await s.storage.from(RECEIPTS_BUCKET).remove([data.receipt_path]);

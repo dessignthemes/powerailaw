@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getInvoice, deleteInvoice, invoiceForPrint, changeStage, InvoiceError } from "@/lib/data/invoices";
+import { voidTrustForInvoice } from "@/lib/data/ledger";
 import { who, fail, isId } from "@/lib/data/invoiceApi";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
     const { orgId } = await who();
     const { id } = await params;
     if (!isId(id)) throw new InvoiceError("That invoice wasn't found.", 404);
+    await getInvoice(orgId, id);
+    await voidTrustForInvoice(orgId, id); // trust entries are voided, never deleted
     await deleteInvoice(orgId, id);
     return NextResponse.json({ ok: true });
   } catch (e) {
