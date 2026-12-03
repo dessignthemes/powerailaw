@@ -8,7 +8,7 @@ import LedgerEntryModal, { type EntryType } from "@/components/accounting/Ledger
 import { framedPanel } from "@/lib/ui";
 
 // AI Accountant → Accounting menu: every accounting action in one place.
-// "Coming next" items are being built and open nothing yet.
+// ("soon" items show "Coming next" and open nothing.)
 
 type Item = { label: string; hint: string; href?: string; entry?: EntryType; soon?: boolean };
 type Section = { title: string; items: Item[] };
@@ -47,7 +47,7 @@ const SECTIONS: Section[] = [
       { label: "Print checks", hint: "Trust and operating checks on check stock", href: "/dashboard/ai-accountant/checks" },
       { label: "Search transactions", hint: "Find any payment, deposit or check", href: "/dashboard/ai-accountant/search" },
       { label: "Firm performance", hint: "Books → Reports: profit and loss, by matter", href: "/dashboard/ai-accountant" },
-      { label: "QuickBooks export", hint: "Send the general ledger to QuickBooks", soon: true },
+      { label: "QuickBooks export", hint: "Journal entries for QuickBooks Online", href: "/dashboard/ai-accountant/quickbooks" },
       { label: "Settings", hint: "Bank accounts, payment types, codes, invoice terms", href: "/dashboard/ai-accountant/settings" },
     ],
   },
