@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import { Pencil, Check, X, Loader2 } from "lucide-react";
+import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 
 // The matter number with a small pencil to change it (e.g. to match the number
-// the matter had in LEAP). The new number must look like REP-2026-3709 and not
-// be used by another matter.
+// the matter had in LEAP), and the archive number once the matter is closed.
+// A new number must not be used by another matter.
 export default function MatterNumberEdit({ matterId, number, onSaved }: { matterId: string; number: string | null | undefined; onSaved: () => void }) {
+  const archive = useWorkspaceData().matters.find((m) => m.id === matterId)?.archiveNumber ?? null;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(number ?? "");
   const [busy, setBusy] = useState(false);
@@ -50,6 +52,11 @@ export default function MatterNumberEdit({ matterId, number, onSaved }: { matter
         >
           <Pencil size={13} strokeWidth={1.75} />
         </button>
+        {archive && (
+          <span title="Archive number (given when the matter was closed)" className="inline-flex items-center bg-card-alt border border-line rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold tracking-wide ml-1">
+            Archive {archive}
+          </span>
+        )}
       </div>
     );
 
@@ -66,8 +73,8 @@ export default function MatterNumberEdit({ matterId, number, onSaved }: { matter
           }}
           placeholder="REP-2026-3709"
           aria-label="Matter number"
-          maxLength={24}
-          className="bg-white border border-line rounded-full px-3 py-1 text-[13px] font-semibold tracking-wide w-[170px] outline-none focus:border-btn-ring"
+          maxLength={40}
+          className="bg-white border border-line rounded-full px-3 py-1 text-[13px] font-semibold tracking-wide w-[200px] outline-none focus:border-btn-ring"
         />
         <button onClick={() => void save()} disabled={busy} aria-label="Save matter number" title="Save" className="w-7 h-7 rounded-full bg-btn hover:bg-btn-hover flex items-center justify-center disabled:opacity-50">
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
@@ -76,7 +83,7 @@ export default function MatterNumberEdit({ matterId, number, onSaved }: { matter
           <X size={13} />
         </button>
       </div>
-      <div className={`text-[12px] mt-1 ${error ? "text-[#9F1D1D]" : "text-muted"}`}>{error ?? "Like REP-2026-3709: abbreviation, year, number. Press Enter to save."}</div>
+      <div className={`text-[12px] mt-1 ${error ? "text-[#9F1D1D]" : "text-muted"}`}>{error ?? "Like REP-2026-3709. Letters, numbers and dashes. Press Enter to save."}</div>
     </div>
   );
 }
