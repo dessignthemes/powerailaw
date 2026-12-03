@@ -5,6 +5,7 @@ import { X, Loader2, Plus, Trash2 } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import { type Invoice, type InvoiceLine, money, todayIso, addDays, readJson } from "@/components/invoices/shared";
 import FlatFeePicker from "@/components/billing/FlatFeePicker";
+import { codeLabel, type ActivityCode } from "@/lib/accounting/settings";
 
 // New invoice for a matter: starts with the flat fee or the billable time not yet
 // billed; lines can be changed, removed or added (costs, other).
@@ -33,14 +34,18 @@ export default function InvoiceModal({
   const matter = matters.find((m) => m.id === matterId) ?? null;
 
   // Due date: the firm's invoice term (AI Accountant → Settings), unless changed here.
+  // Also the firm's fee codes and expense codes, to add as lines.
   const dueTouched = useRef(false);
+  const [codes, setCodes] = useState<ActivityCode[]>([]);
   useEffect(() => {
     let live = true;
     fetch("/api/accounting-settings")
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { settings?: { invoiceTermDays?: number } } | null) => {
+      .then((d: { settings?: { invoiceTermDays?: number }; codes?: ActivityCode[] } | null) => {
+        if (!live) return;
         const days = d?.settings?.invoiceTermDays;
-        if (live && typeof days === "number" && !dueTouched.current) setDueDate(addDays(issueDate, days));
+        if (typeof days === "number" && !dueTouched.current) setDueDate(addDays(issueDate, days));
+        setCodes((d?.codes ?? []).filter((c) => c.active && (c.kind === "fee" || c.kind === "expense")));
       })
       .catch(() => {});
     return () => {
@@ -187,7 +192,7 @@ export default function InvoiceModal({
                   </tbody>
                 </table>
               </div>
-              <div className="flex gap-2 mt-2">
+              <div className="flex gap-2 mt-2 flex-wrap">
                 {(
                   [
                     ["cost", "Add a cost"],
@@ -203,6 +208,39 @@ export default function InvoiceModal({
                   </button>
                 ))}
                 <FlatFeePicker onPick={(f) => setLines((ls) => [...(ls ?? []), { kind: "flat", description: f.name, quantity: 1, rate: f.price, amount: f.price }])} />
+                {codes.length > 0 && (
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const c = codes.find((x) => x.id === e.target.value);
+                      if (!c) return;
+                      const price = c.amount ?? 0;
+                      setLines((ls) => [...(ls ?? []), { kind: c.kind === "expense" ? "cost" : "flat", description: codeLabel(c), quantity: 1, rate: price, amount: price }]);
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-chip hover:bg-btn text-[12.5px] font-medium outline-none max-w-[220px]"
+                    aria-label="Add a fee or expense code"
+                  >
+                    <option value="">+ Fee / expense code</option>
+                    <optgroup label="Fees">
+                      {codes
+                        .filter((c) => c.kind === "fee")
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {codeLabel(c)}
+                          </option>
+                        ))}
+                    </optgroup>
+                    <optgroup label="Expenses">
+                      {codes
+                        .filter((c) => c.kind === "expense")
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {codeLabel(c)}
+                          </option>
+                        ))}
+                    </optgroup>
+                  </select>
+                )}
                 <div className="ml-auto text-[15px] font-semibold tabular-nums self-center">Total {money(total)}</div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">

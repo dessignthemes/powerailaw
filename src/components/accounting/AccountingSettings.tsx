@@ -19,7 +19,7 @@ import {
 // Everyone can look; only the managing attorney (owner / admin) can change.
 
 type Data = { settings: AcctSettings; bankAccounts: BankAccount[]; paymentTypes: PaymentType[]; codes: ActivityCode[]; canEdit: boolean };
-type Sec = "general" | "time" | "reports" | "payment" | "timecodes" | "expensecodes" | "operating" | "trust" | "glcodes" | "glgroups";
+type Sec = "general" | "time" | "numbering" | "reports" | "payment" | "timecodes" | "expensecodes" | "operating" | "trust" | "glcodes" | "glgroups";
 
 const NAV: { group: string; items: [Sec, string][] }[] = [
   {
@@ -27,6 +27,7 @@ const NAV: { group: string; items: [Sec, string][] }[] = [
     items: [
       ["general", "General"],
       ["time", "Time & invoices"],
+      ["numbering", "Transaction numbering"],
       ["reports", "Reports"],
       ["payment", "Payment types"],
     ],
@@ -192,6 +193,24 @@ export default function AccountingSettings() {
                     <input disabled={!canEdit} type="number" min={0} max={100} step="0.01" value={draft.lateFeeRate} onChange={(e) => set("lateFeeRate", Number(e.target.value))} className={`${input} w-[120px]`} />
                   </Field>
                 </Fields>
+              ) : sec === "numbering" ? (
+                <Fields>
+                  <Field label="Invoice numbers" hint="How new invoices are numbered.">
+                    <div className="flex flex-col gap-2 text-[13.5px]">
+                      <label className="flex items-center gap-2">
+                        <input type="radio" disabled={!canEdit} checked={draft.invoiceNumbering === "yearly"} onChange={() => set("invoiceNumbering", "yearly")} /> INV-{new Date().getFullYear()}-0001, starting over each year
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" disabled={!canEdit} checked={draft.invoiceNumbering === "continue"} onChange={() => set("invoiceNumbering", "continue")} /> Continue from the old system (e.g. LEAP): 5261, 5262…
+                      </label>
+                    </div>
+                  </Field>
+                  {draft.invoiceNumbering === "continue" && (
+                    <Field label="Next invoice number" hint="Never goes below the highest number already used in LawPower.">
+                      <input disabled={!canEdit} type="number" min={1} value={draft.nextInvoiceNumber} onChange={(e) => set("nextInvoiceNumber", Number(e.target.value))} className={`${input} w-[140px]`} />
+                    </Field>
+                  )}
+                </Fields>
               ) : sec === "reports" ? (
                 <Fields>
                   {([0, 1, 2] as const).map((i) => (
@@ -242,7 +261,7 @@ export default function AccountingSettings() {
                 <Offices rows={draft.offices} canEdit={canEdit} onChange={(v) => set("offices", v)} />
               )}
             </div>
-            {["general", "time", "reports", "glcodes", "glgroups"].includes(sec) && canEdit && (
+            {["general", "time", "numbering", "reports", "glcodes", "glgroups"].includes(sec) && canEdit && (
               <div className="flex justify-end gap-2 mt-4">
                 {dirty && (
                   <button onClick={() => setDraft(data.settings)} disabled={busy} className="px-4 py-2 rounded-full text-[13.5px] font-medium hover:bg-chip">
