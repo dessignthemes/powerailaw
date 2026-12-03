@@ -44,7 +44,7 @@ const SECTIONS: Section[] = [
   {
     title: "General",
     items: [
-      { label: "Print checks", hint: "Trust and operating checks on check stock", soon: true },
+      { label: "Print checks", hint: "Trust and operating checks on check stock", href: "/dashboard/ai-accountant/checks" },
       { label: "Search transactions", hint: "Find any payment, deposit or check", href: "/dashboard/ai-accountant/search" },
       { label: "Firm performance", hint: "Books → Reports: profit and loss, by matter", href: "/dashboard/ai-accountant" },
       { label: "QuickBooks export", hint: "Send the general ledger to QuickBooks", soon: true },
