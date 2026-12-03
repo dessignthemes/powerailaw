@@ -1,6 +1,6 @@
 // Shared bits for invoice screens (AI Accountant → Operating → Invoices, and each matter).
 
-export type InvoiceLine = { kind: "flat" | "time" | "cost" | "other"; description: string; quantity: number; rate: number; amount: number; timeEntryId?: string | null };
+export type InvoiceLine = { kind: "flat" | "time" | "cost" | "other"; description: string; quantity: number; rate: number; amount: number; timeEntryId?: string | null; date?: string | null; staff?: string | null };
 export type Invoice = {
   id: string;
   matterId: string | null;
@@ -20,6 +20,8 @@ export type Invoice = {
   approvedBy?: string | null;
   approvedAt?: string | null;
   reviewNote?: string;
+  billTo?: string;
+  assignedTo?: string | null;
   lines?: InvoiceLine[];
   payments?: { id: string; date: string; amount: number; method: string; fromTrust: boolean }[];
 };

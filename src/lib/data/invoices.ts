@@ -35,7 +35,16 @@ function check<T>(r: { data: T; error: { code?: string; message?: string } | nul
   return r.data;
 }
 
-export type InvoiceLine = { kind: "flat" | "time" | "cost" | "other"; description: string; quantity: number; rate: number; amount: number; timeEntryId?: string | null };
+export type InvoiceLine = {
+  kind: "flat" | "time" | "cost" | "other";
+  description: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  timeEntryId?: string | null;
+  date?: string | null; // shown in its own column on New invoice; saved at the start of the description
+  staff?: string | null; // initials of who did the work (New invoice only)
+};
 export type Invoice = {
   id: string;
   matterId: string | null;
@@ -55,6 +64,8 @@ export type Invoice = {
   approvedBy: string | null;
   approvedAt: string | null;
   reviewNote: string; // why it was sent back
+  billTo: string; // "Invoice To" as typed (name and address); empty = the client's card
+  assignedTo: string | null; // Staff Assigned To (profile id)
   lines?: InvoiceLine[];
   payments?: { id: string; date: string; amount: number; method: string; fromTrust: boolean }[];
 };
@@ -78,6 +89,8 @@ type Row = {
   approved_by?: string | null;
   approved_at?: string | null;
   review_note?: string | null;
+  bill_to?: string | null;
+  assigned_to?: string | null;
 };
 const toInvoice = (r: Row): Invoice => ({
   id: r.id,
@@ -98,17 +111,19 @@ const toInvoice = (r: Row): Invoice => ({
   approvedBy: r.approved_by ?? null,
   approvedAt: r.approved_at ?? null,
   reviewNote: r.review_note ?? "",
+  billTo: r.bill_to ?? "",
+  assignedTo: r.assigned_to ?? null,
 });
 
 async function matterOf(orgId: string, matterId: string) {
   const { data } = await db()
     .from("matters")
-    .select("id, title, matter_number, client_id, billing_type, value, hourly_rate")
+    .select("id, title, matter_number, client_id, billing_type, value, hourly_rate, assigned_to")
     .eq("org_id", orgId)
     .eq("id", matterId)
     .maybeSingle();
   if (!data) throw new InvoiceError("That matter wasn't found.", 404);
-  return data as { id: string; title: string; matter_number: string | null; client_id: string | null; billing_type: string | null; value: number | null; hourly_rate: number | null };
+  return data as { id: string; title: string; matter_number: string | null; client_id: string | null; billing_type: string | null; value: number | null; hourly_rate: number | null; assigned_to: string | null };
 }
 
 export async function listInvoices(orgId: string, matterId?: string | null) {
@@ -168,29 +183,59 @@ export async function draftForMatter(orgId: string, matterId: string) {
     const entries = check(r) as { id: string; user_id: string; entry_date: string; minutes: number; description: string; rate_cents: number | null }[];
     // Older time saved without a rate: the matter's rate, else the person's (billing schedule), else the firm default.
     const rates = entries.some((e) => e.rate_cents == null) ? await rateTable(orgId) : null;
+    const staff = await staffInitials(orgId);
     for (const e of entries) {
       const hours = round2(e.minutes / 60);
       const fallback = Number(m.hourly_rate ?? 0) || ((rates?.people.get(e.user_id) ?? rates?.firm ?? 0) / 100);
       const rate = e.rate_cents != null ? e.rate_cents / 100 : fallback;
       lines.push({
         kind: "time",
-        description: `${e.entry_date}: ${e.description || "Legal services"}`.slice(0, 500),
+        description: (e.description || "Legal services").slice(0, 480),
         quantity: hours,
         rate,
         amount: round2(hours * rate),
         timeEntryId: e.id,
+        date: e.entry_date,
+        staff: staff.get(e.user_id) ?? null,
       });
     }
   }
-  return { matter: { id: m.id, title: m.title, number: m.matter_number, billingType: m.billing_type, clientId: m.client_id }, lines };
+  // What the New invoice window shows around the lines (like LEAP's New Invoice).
+  const [client, trust, nextNumber] = await Promise.all([
+    m.client_id ? db().from("clients").select("name, address").eq("org_id", orgId).eq("id", m.client_id).maybeSingle() : Promise.resolve({ data: null }),
+    trustBalances(orgId).catch(() => []),
+    nextInvoiceNumber(orgId, new Date().getFullYear()).catch(() => null),
+  ]);
+  const c = client.data as { name?: string; address?: string | null } | null;
+  return {
+    matter: { id: m.id, title: m.title, number: m.matter_number, billingType: m.billing_type, clientId: m.client_id, assignedTo: m.assigned_to ?? null },
+    lines,
+    billTo: [c?.name ?? "", c?.address ?? ""].filter((x) => x.trim()).join("\n"),
+    memo: [m.matter_number, m.title].filter(Boolean).join(" "),
+    trustBalance: trust.find((b) => b.matterId === m.id)?.balance ?? 0,
+    nextNumber,
+  };
 }
+
+// Initials for each team member (Mariusz Lublinski → ML), for the Staff column.
+async function staffInitials(orgId: string) {
+  const { data } = await db().from("profiles").select("id, full_name, email").eq("org_id", orgId);
+  const out = new Map<string, string>();
+  for (const p of (data ?? []) as { id: string; full_name: string | null; email: string | null }[]) {
+    const words = (p.full_name || p.email || "").replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+    out.set(p.id, (words.length > 1 ? words[0][0] + words[words.length - 1][0] : (words[0] ?? "").slice(0, 2)).toUpperCase());
+  }
+  return out;
+}
+
+const OWN_NUMBER = /^[A-Z0-9][A-Z0-9./-]{0,29}$/;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function createInvoice(
   orgId: string,
   userId: string,
-  body: { matterId?: unknown; issueDate?: unknown; dueDate?: unknown; notes?: unknown; lines?: unknown; stage?: unknown },
+  body: { matterId?: unknown; issueDate?: unknown; dueDate?: unknown; notes?: unknown; lines?: unknown; stage?: unknown; number?: unknown; billTo?: unknown; assignedTo?: unknown },
   canApprove = true
 ): Promise<Invoice> {
   // draft: kept to finish later · pending: waits for the managing attorney · issue: approved now (owner / admin only).
@@ -205,9 +250,11 @@ export async function createInvoice(
     const quantity = round2(Number(l.quantity));
     const rate = round2(Number(l.rate));
     if (!Number.isFinite(quantity) || !Number.isFinite(rate) || quantity < 0 || rate < 0 || quantity > 100000 || rate > 100000000) throw new InvoiceError("Check the quantities and amounts.");
+    const text = String(l.description ?? "").trim() || "Legal services";
+    const date = typeof l.date === "string" && DATE.test(l.date) && !text.startsWith(l.date) ? l.date : null;
     return {
       kind: (["flat", "time", "cost", "other"] as const).includes(l.kind as InvoiceLine["kind"]) ? (l.kind as InvoiceLine["kind"]) : "other",
-      description: String(l.description ?? "").trim().slice(0, 500) || "Legal services",
+      description: (date ? `${date}: ${text}` : text).slice(0, 500),
       quantity,
       rate,
       amount: round2(quantity * rate),
@@ -224,10 +271,25 @@ export async function createInvoice(
     if (ok.length !== new Set(timeIds).size) throw new InvoiceError("Some of that time was already billed on another invoice. Start the invoice again.");
   }
 
+  // Invoice No.: the next one (Auto), or one typed in.
+  const own = typeof body.number === "string" && body.number.trim() ? body.number.trim().toUpperCase().replace(/\s+/g, "") : null;
+  if (own && !OWN_NUMBER.test(own)) throw new InvoiceError("Use letters, numbers and dashes for the invoice number (e.g. 5261).");
+  if (own) {
+    const { data: dup } = await db().from("invoices").select("id").eq("org_id", orgId).eq("number", own).limit(1);
+    if (dup?.length) throw new InvoiceError(`Invoice ${own} already exists. Tick Auto or type a different number.`);
+  }
+  const billTo = typeof body.billTo === "string" ? body.billTo.trim().slice(0, 1000) : "";
+  let assignedTo = typeof body.assignedTo === "string" && /^[0-9a-f-]{36}$/i.test(body.assignedTo) ? body.assignedTo : null;
+  if (assignedTo) {
+    const { data: who } = await db().from("profiles").select("id").eq("org_id", orgId).eq("id", assignedTo).maybeSingle();
+    if (!who) assignedTo = null;
+  }
+  let extras: Record<string, unknown> = { bill_to: billTo || null, assigned_to: assignedTo };
+
   const year = Number(issueDate.slice(0, 4));
   let row: Row | null = null;
-  for (let attempt = 0; attempt < 5 && !row; attempt++) {
-    const number = await nextInvoiceNumber(orgId, year, attempt);
+  for (let attempt = 0; attempt < 6 && !row; attempt++) {
+    const number = own ?? (await nextInvoiceNumber(orgId, year, attempt));
     const r = await db()
       .from("invoices")
       .insert({
@@ -243,10 +305,20 @@ export async function createInvoice(
         ...(stage !== "unpaid" ? { status: stage } : {}),
         ...(stage === "pending" ? { submitted_by: userId, submitted_at: new Date().toISOString() } : {}),
         ...(stage === "unpaid" && body.stage === "issue" ? { approved_by: userId, approved_at: new Date().toISOString() } : {}),
+        ...extras,
       })
       .select("*")
       .single();
-    if (r.error?.code === "23505") continue;
+    if (r.error?.code === "23505") {
+      if (own) throw new InvoiceError(`Invoice ${own} already exists. Tick Auto or type a different number.`);
+      continue;
+    }
+    // Before migration 0088 there's nowhere to keep Invoice To / Staff: save without them.
+    if (r.error && Object.keys(extras).length && /bill_to|assigned_to/.test(r.error.message ?? "")) {
+      extras = {};
+      attempt--;
+      continue;
+    }
     if (r.error && (r.error.code === "23514" || r.error.code === "PGRST204" || /submitted_|approved_/.test(r.error.message ?? ""))) {
       throw new InvoiceError("Drafts and approvals need a database update first (migration 0061).", 503);
     }
@@ -370,6 +442,12 @@ export async function invoiceForPrint(orgId: string, id: string) {
     inv.matterId ? db().from("matters").select("title, matter_number").eq("org_id", orgId).eq("id", inv.matterId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const firm = ((org.data as { name?: string } | null)?.name ?? "").trim();
+  // "Invoice To" typed on the invoice replaces the client card's name and address.
+  let billTo = client.data as { name: string; email: string | null; phone: string | null; address: string | null } | null;
+  if (inv.billTo) {
+    const [name, ...rest] = inv.billTo.split("\n");
+    billTo = { name: name.trim(), address: rest.join("\n").trim() || null, email: billTo?.email ?? null, phone: billTo?.phone ?? null };
+  }
   // "Pay online" with LawPay (Administration → Online payments), while money is owed.
   const owed = round2(inv.total - inv.amountPaid);
   const pay = await getPaymentSettings(orgId);
@@ -379,7 +457,7 @@ export async function invoiceForPrint(orgId: string, id: string) {
     payPage: pay.lawpayOperatingUrl || null,
     // A placeholder (the owner's email) isn't a firm name.
     firm: { name: firm && !firm.includes("@") ? firm : "", logoUrl: (org.data as { logo_url?: string | null } | null)?.logo_url ?? null },
-    client: client.data as { name: string; email: string | null; phone: string | null; address: string | null } | null,
+    client: billTo,
     matter: matter.data ? { title: (matter.data as { title: string }).title, number: (matter.data as { matter_number: string | null }).matter_number } : null,
   };
 }
