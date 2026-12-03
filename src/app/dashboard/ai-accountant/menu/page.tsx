@@ -37,7 +37,7 @@ const SECTIONS: Section[] = [
       { label: "Bank account register", hint: "The trust checkbook, every matter, running balance", href: "/dashboard/ai-accountant/trust-register" },
       { label: "Reconcile account", hint: "Monthly three-way reconciliation", href: "/dashboard/ai-accountant/reconcile" },
       { label: "Trust to receivables transfer", hint: "Earned fees from trust to operating", entry: "trust_to_operating" },
-      { label: "Payment requests", hint: "Ask a client to pay into trust or operating", soon: true },
+      { label: "Payment requests", hint: "Ask a client to pay into trust or operating", href: "/dashboard/ai-accountant/requests" },
       { label: "Share statement", hint: "Send a client their trust ledger", href: "/dashboard/ai-accountant/mailing?tab=statements&type=trust" },
     ],
   },
