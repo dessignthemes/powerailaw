@@ -17,6 +17,7 @@ export type LedgerEntry = {
   matterId: string | null;
   clientId: string | null;
   invoiceId: string | null;
+  bankAccountId: string | null;
   clearedOn: string | null;
   voidedAt: string | null;
   voidReason: string;
@@ -86,7 +87,9 @@ export const TRUST_IN_METHODS: [string, string][] = [
   ["check", "Check"],
   ["wire", "Wire"],
   ["ach", "ACH / electronic transfer"],
+  ["cashiers_check", "Cashier's check"],
   ["card", "Card (LawPay trust)"],
+  ["online", "Online payment"],
   ["cash", "Cash"],
   ["other", "Other"],
 ];
