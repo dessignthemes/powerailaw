@@ -5,11 +5,51 @@ import Link from "next/link";
 import { Loader2, Landmark } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import { money, shortDate, readJson } from "@/components/invoices/shared";
+import TrustRegister from "@/components/accounting/TrustRegister";
+import TrustReconcile from "@/components/accounting/TrustReconcile";
 
 type Bal = { matterId: string | null; clientId: string | null; deposits: number; paidOut: number; balance: number; last: string };
 
-// Client trust (IOLTA) balances per matter: money held for clients, never income.
+type View = "ledgers" | "register" | "reconcile";
+const VIEWS: [View, string][] = [
+  ["ledgers", "Client ledgers"],
+  ["register", "Trust register"],
+  ["reconcile", "Monthly reconciliation"],
+];
+
+// AI Accountant → Trust: New Jersey's three trust records. Client ledgers (each
+// matter's balance), the trust register (the checkbook), and the monthly
+// three-way reconciliation against the bank statement.
 export default function TrustBalances({ matters, clientName, reloadKey = 0 }: { matters: Matter[]; clientName: (id: string | null) => string; reloadKey?: number }) {
+  const [view, setView] = useState<View>("ledgers");
+  return (
+    <div>
+      <div className="inline-flex gap-1 mb-4 bg-card-alt rounded-full p-1" role="tablist" aria-label="Trust records">
+        {VIEWS.map(([k, label]) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={view === k}
+            onClick={() => setView(k)}
+            className={`px-4 py-1.5 rounded-full text-[13px] font-medium transition-colors ${view === k ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {view === "ledgers" ? (
+        <ClientLedgers matters={matters} clientName={clientName} reloadKey={reloadKey} />
+      ) : view === "register" ? (
+        <TrustRegister matters={matters} reloadKey={reloadKey} />
+      ) : (
+        <TrustReconcile matters={matters} clientName={clientName} />
+      )}
+    </div>
+  );
+}
+
+// Client trust (IOLTA) balances per matter: money held for clients, never income.
+function ClientLedgers({ matters, clientName, reloadKey = 0 }: { matters: Matter[]; clientName: (id: string | null) => string; reloadKey?: number }) {
   const [rows, setRows] = useState<Bal[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
