@@ -10,6 +10,8 @@ export type AcctSettings = {
   minutesPerUnit: number; // time is rounded up to this (0 = exact minutes)
   invoiceTermDays: number;
   lateFeeRate: number; // % a year, shown on invoices
+  invoiceNumbering: "yearly" | "continue"; // INV-2026-0001, or carry on from the old system's numbers
+  nextInvoiceNumber: number; // with "continue": the next number (never below the highest used)
   aging: [number, number, number];
   glCodes: Record<GlKey, string>;
   offices: { name: string; fullName: string; tracking: string }[]; // GL reporting groups
@@ -68,6 +70,8 @@ export const DEFAULT_SETTINGS: AcctSettings = {
   minutesPerUnit: 6,
   invoiceTermDays: 30,
   lateFeeRate: 0,
+  invoiceNumbering: "yearly",
+  nextInvoiceNumber: 5261,
   aging: [30, 60, 90],
   glCodes: {
     undepositedFunds: "LEAP Undeposited Funds",
@@ -115,6 +119,8 @@ export function readSettings(raw: unknown): AcctSettings {
     minutesPerUnit: [0, 1, 5, 6, 10, 15, 30].includes(Number(r.minutesPerUnit)) ? Number(r.minutesPerUnit) : d.minutesPerUnit,
     invoiceTermDays: Math.round(num(r.invoiceTermDays, 0, 365, d.invoiceTermDays)),
     lateFeeRate: num(r.lateFeeRate, 0, 100, d.lateFeeRate),
+    invoiceNumbering: r.invoiceNumbering === "continue" ? "continue" : "yearly",
+    nextInvoiceNumber: Math.round(num(r.nextInvoiceNumber, 1, 99999999, d.nextInvoiceNumber)),
     aging: aging[0] < aging[1] && aging[1] < aging[2] ? aging : d.aging,
     glCodes: gl,
     offices: Array.isArray(r.offices)

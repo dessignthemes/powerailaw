@@ -2,6 +2,7 @@ import "server-only";
 import { getPaymentSettings, payLink } from "@/lib/payments/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rateTable } from "@/lib/billing/schedule";
+import { nextInvoiceNumber } from "@/lib/data/invoiceNumbers";
 
 // Invoices (operating account) and client trust balances.
 // Every dollar received through an invoice is written to the AI Accountant ledger
@@ -184,16 +185,6 @@ export async function draftForMatter(orgId: string, matterId: string) {
   return { matter: { id: m.id, title: m.title, number: m.matter_number, billingType: m.billing_type, clientId: m.client_id }, lines };
 }
 
-async function nextNumber(orgId: string, year: number) {
-  const { data } = await db().from("invoices").select("number").eq("org_id", orgId).like("number", `INV-${year}-%`).limit(5000);
-  let max = 0;
-  for (const r of (data ?? []) as { number: string }[]) {
-    const n = Number(r.number.split("-")[2]);
-    if (n > max) max = n;
-  }
-  return max + 1;
-}
-
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function createInvoice(
@@ -236,14 +227,14 @@ export async function createInvoice(
   const year = Number(issueDate.slice(0, 4));
   let row: Row | null = null;
   for (let attempt = 0; attempt < 5 && !row; attempt++) {
-    const n = (await nextNumber(orgId, year)) + attempt;
+    const number = await nextInvoiceNumber(orgId, year, attempt);
     const r = await db()
       .from("invoices")
       .insert({
         org_id: orgId,
         matter_id: m.id,
         client_id: m.client_id,
-        number: `INV-${year}-${String(n).padStart(4, "0")}`,
+        number,
         issue_date: issueDate,
         due_date: dueDate,
         total,
