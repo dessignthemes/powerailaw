@@ -246,7 +246,10 @@ export default function InvoicesPanel({
                 const open = inv.status === "unpaid" || inv.status === "partial";
                 return (
                   <tr key={inv.id} id={`inv-${inv.id}`} className={`border-t border-[#EBEAE7] ${inv.id === focusId ? "bg-[#F4F1FD]" : ""}`}>
-                    <td className="px-3 py-2 font-semibold whitespace-nowrap">{inv.number}</td>
+                    <td className="px-3 py-2 font-semibold whitespace-nowrap">
+                      {inv.number}
+                      {inv.assignedTo && <span className="block text-[11.5px] font-normal text-muted" title="Staff assigned to">{person(inv.assignedTo)}</span>}
+                    </td>
                     {!matterId && (
                       <td className="px-2 py-2 max-w-[260px]">
                         {m ? (
