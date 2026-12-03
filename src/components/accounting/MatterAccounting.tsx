@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Plus, Download, Landmark, Wallet, Clock, PieChart, ArrowDownToLine, ArrowUpFromLine, ArrowRightLeft, Receipt, X } from "lucide-react";
+import Link from "next/link";
+import { Loader2, Plus, Download, Landmark, Wallet, Clock, PieChart, ArrowDownToLine, ArrowUpFromLine, ArrowRightLeft, Receipt, X, HandCoins } from "lucide-react";
 import type { Matter } from "@/components/NewMatterModal";
 import MatterTime from "@/components/matters/MatterTime";
 import InvoicesPanel from "@/components/invoices/InvoicesPanel";
@@ -100,7 +101,7 @@ export default function MatterAccounting({ matter, matters, clientName, initialS
       ) : sub === "operating" ? (
         <Operating data={data} matter={matter} matters={matters} clientName={clientName} onEntry={setEntry} onChanged={refresh} />
       ) : sub === "trust" ? (
-        <Trust data={data} name={name} onEntry={setEntry} onChanged={refresh} />
+        <Trust data={data} name={name} matterId={matter.id} onEntry={setEntry} onChanged={refresh} />
       ) : (
         <Summary data={data} />
       )}
@@ -218,7 +219,7 @@ function Operating({
   );
 }
 
-function Trust({ data, name, onEntry, onChanged }: { data: Data | null; name: string; onEntry: (t: EntryType) => void; onChanged: () => void }) {
+function Trust({ data, name, matterId, onEntry, onChanged }: { data: Data | null; name: string; matterId: string; onEntry: (t: EntryType) => void; onChanged: () => void }) {
   const t = data?.trust;
   return (
     <>
@@ -231,6 +232,9 @@ function Trust({ data, name, onEntry, onChanged }: { data: Data | null; name: st
         title={<><Landmark size={13} strokeWidth={1.75} /> Client trust ledger</>}
         actions={
           <>
+            <Link href={`/dashboard/ai-accountant/requests?matter=${matterId}`} className={smallBtnB} title="Email the client a request to pay into trust (LawPay link)">
+              <HandCoins size={13} /> Request payment
+            </Link>
             <button onClick={() => onEntry("trust_deposit")} className={smallBtnB}>
               <ArrowDownToLine size={13} /> Receive into trust
             </button>
