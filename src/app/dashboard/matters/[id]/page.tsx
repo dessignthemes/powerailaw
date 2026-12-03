@@ -12,6 +12,7 @@ import ClickAway from "@/components/ClickAway";
 import MergeDuplicatesModal from "@/components/records/MergeDuplicatesModal";
 import PortalButton from "@/components/clientCard/PortalButton";
 import InvoicesPanel from "@/components/invoices/InvoicesPanel";
+import MatterAccounting from "@/components/accounting/MatterAccounting";
 import { money as invMoney } from "@/components/invoices/shared";
 import { useState, useEffect } from "react";
 import Link from "next/link";
@@ -33,7 +34,7 @@ import {
   StickyNote,
   Link2,
   ClipboardList,
-  CalendarDays, MessagesSquare } from "lucide-react";
+  CalendarDays, MessagesSquare, Calculator } from "lucide-react";
 import NewMatterModal, {
   Matter,
   BillingType,
@@ -61,6 +62,7 @@ const tabs = [
   { key: "emails", label: "Communication", icon: MessagesSquare },
   { key: "parties", label: "Details", icon: Users },
   { key: "activities", label: "Activities", icon: Activity },
+  { key: "accounting", label: "Accounting", icon: Calculator },
 ] as const;
 
 type TabKey = (typeof tabs)[number]["key"];
@@ -427,6 +429,8 @@ export default function MatterDetailPage() {
           highlight={activityParam}
           onOpen={(i) => setActiveTab(i.documentId ? "documents" : i.taskId ? "workflow" : i.kind === "keydates" || i.kind === "status" ? "overview" : "activities")}
         />
+      ) : activeTab === "accounting" ? (
+        <MatterAccounting matter={matter} matters={matters} clientName={(id) => clients.find((c) => c.id === id)?.name ?? ""} initialSub={search.get("sub")} />
       ) : activeTab !== "overview" ? (
         <div className="border border-line rounded-2xl min-h-[240px] flex items-center justify-center text-[14px] text-muted">
           {tabs.find((t) => t.key === activeTab)?.label} coming soon.
