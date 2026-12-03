@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getSessionUser } from "@/lib/auth";
 import { getOrgIdForUser } from "@/lib/data/org";
 import { rateCentsFor } from "@/lib/billing/schedule";
+import { getSettings } from "@/lib/data/acctSettings";
+import { roundToUnit } from "@/lib/accounting/settings";
 
 export class TimeError extends Error {
   constructor(public status: 400 | 401 | 403 | 404, message: string) {
@@ -101,6 +103,8 @@ async function fields(orgId: string, b: Record<string, unknown>) {
   const minutes = Math.round(Number(b.minutes));
   if (!Number.isFinite(minutes) || minutes < 1) throw new TimeError(400, "Enter how long you worked (at least 1 minute).");
   if (minutes > 1440) throw new TimeError(400, "An entry can be at most 24 hours.");
+  // Rounded up to the firm's billing unit (AI Accountant → Settings; 6 minutes = 0.1 h).
+  const unit = (await getSettings(orgId)).minutesPerUnit;
   const iso = (v: unknown) => (typeof v === "string" && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
   const rate = b.rate === null || b.rate === undefined || b.rate === "" ? null : Number(b.rate);
   if (rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 100000)) throw new TimeError(400, "Check the hourly rate.");
@@ -108,7 +112,7 @@ async function fields(orgId: string, b: Record<string, unknown>) {
     entry_date: date,
     started_at: iso(b.startedAt),
     ended_at: iso(b.endedAt),
-    minutes,
+    minutes: Math.min(1440, roundToUnit(minutes, unit)),
     description: String(b.description ?? "").trim().slice(0, 2000),
     matter_id: await inOrg("matters", orgId, b.matterId),
     task_id: await inOrg("tasks", orgId, b.taskId),

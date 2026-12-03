@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listInvoices, recordPayment, roleOf, InvoiceError } from "@/lib/data/invoices";
+import { getSettings, bankFor, bumpCheckNumber } from "@/lib/data/acctSettings";
 import {
   counts,
   signed,
@@ -39,6 +40,7 @@ function check<T>(r: { data: T; error: { code?: string; message?: string } | nul
 
 const COLS =
   "id, account, kind, txn_date, description, counterparty, amount, payment_method, check_number, category, matter_id, client_id, invoice_id, cleared_on, voided_at, void_reason, reconciliation_id, status, source, created_at";
+const COLS_BANK = `${COLS}, bank_account_id`; // after migration 0083
 type Row = {
   id: string;
   account: string;
@@ -53,6 +55,7 @@ type Row = {
   matter_id: string | null;
   client_id: string | null;
   invoice_id: string | null;
+  bank_account_id?: string | null;
   cleared_on: string | null;
   voided_at: string | null;
   void_reason: string | null;
@@ -75,6 +78,7 @@ const toEntry = (r: Row): LedgerEntry => ({
   matterId: r.matter_id,
   clientId: r.client_id,
   invoiceId: r.invoice_id,
+  bankAccountId: r.bank_account_id ?? null,
   clearedOn: r.cleared_on,
   voidedAt: r.voided_at,
   voidReason: r.void_reason ?? "",
@@ -85,12 +89,16 @@ const toEntry = (r: Row): LedgerEntry => ({
 });
 
 async function entries(orgId: string, account: LedgerAccount, opts: { matterId?: string; to?: string } = {}) {
-  let q = db().from("acct_transactions").select(COLS).eq("org_id", orgId);
-  q = account === "trust" ? q.eq("account", "trust") : q.neq("account", "trust");
-  if (opts.matterId) q = q.eq("matter_id", opts.matterId);
-  if (opts.to) q = q.lte("txn_date", opts.to);
-  const rows = check(await q.order("txn_date").order("created_at").limit(50000)) as Row[];
-  return rows.map(toEntry);
+  const run = (cols: string) => {
+    let q = db().from("acct_transactions").select(cols).eq("org_id", orgId);
+    q = account === "trust" ? q.eq("account", "trust") : q.neq("account", "trust");
+    if (opts.matterId) q = q.eq("matter_id", opts.matterId);
+    if (opts.to) q = q.lte("txn_date", opts.to);
+    return q.order("txn_date").order("created_at").limit(50000);
+  };
+  let r = await run(COLS_BANK);
+  if (r.error && /bank_account_id/.test(r.error.message ?? "")) r = await run(COLS); // before migration 0083
+  return (check(r) as unknown as Row[]).map(toEntry);
 }
 
 async function lastReconciled(orgId: string): Promise<string | null> {
@@ -113,11 +121,12 @@ async function owner(orgId: string, userId: string, what: string) {
 
 export async function matterAccounting(orgId: string, matterId: string) {
   await matterOf(orgId, matterId);
-  const [trust, operating, invoices, time] = await Promise.all([
+  const [trust, operating, invoices, time, settings] = await Promise.all([
     entries(orgId, "trust", { matterId }),
     entries(orgId, "operating", { matterId }),
     listInvoices(orgId, matterId).catch(() => []),
     db().from("time_entries").select("minutes, billable, rate_cents, invoice_id").eq("org_id", orgId).eq("matter_id", matterId).limit(5000),
+    getSettings(orgId),
   ]);
   const ledger = withRunning(trust);
   const live = ledger.filter(counts);
@@ -132,6 +141,7 @@ export async function matterAccounting(orgId: string, matterId: string) {
     operating: { entries: operating.reverse() },
     invoices,
     time: { unbilledMinutes: unbilled.reduce((n, x) => n + x.minutes, 0), unbilledValue: value(unbilled), billedValue: value(billedTime) },
+    aging: settings.aging,
   };
 }
 
@@ -153,7 +163,13 @@ export async function recordEntry(orgId: string, userId: string, b: Body) {
   const counterparty = str(b.counterparty, 200);
   const description = str(b.description, 500);
   const checkNumber = str(b.checkNumber, 20).replace(/^#/, "") || null;
+  const methodName = str(b.methodName, 60); // the firm's payment type, e.g. "Personal Check"
+  const label = (key: string) => methodName || methodLabel(key);
   const trust = type.startsWith("trust_");
+
+  const settings = await getSettings(orgId);
+  if (settings.lockDate && date <= settings.lockDate) throw new InvoiceError(`The books are locked through ${settings.lockDate} (AI Accountant → Settings). Date this entry after that.`);
+  const needCheckNo = settings.enforcePaymentDetails;
 
   if (trust) {
     const last = await lastReconciled(orgId);
@@ -167,41 +183,47 @@ export async function recordEntry(orgId: string, userId: string, b: Body) {
   }
 
   const base = { org_id: orgId, matter_id: m.id, client_id: m.client_id, txn_date: date, amount, status: "ready", source: "manual", created_by: userId };
+  // Which bank account: the one picked, else the default (none set up yet → left empty).
+  const trustBank = trust ? await bankFor(orgId, "trust", b.bankAccountId) : null;
+  const opBank = type.startsWith("operating_") || type === "trust_to_operating" ? await bankFor(orgId, "operating", type === "trust_to_operating" ? b.operatingAccountId : b.bankAccountId) : null;
+  const onTrust = trustBank ? { bank_account_id: trustBank.id } : {};
+  const onOp = opBank ? { bank_account_id: opBank.id } : {};
   let rows: Record<string, unknown>[];
 
   if (type === "trust_deposit") {
     if (!counterparty) throw new InvoiceError("Enter who the money was received from.");
     if (!TRUST_IN_METHODS.some(([k]) => k === method)) throw new InvoiceError("Choose how the money was received.");
-    rows = [{ ...base, account: "trust", kind: "income", category: "trust_activity", counterparty, payment_method: methodLabel(method), description: `${description || `Deposit from ${counterparty}`}${checkNumber ? ` · their check #${checkNumber}` : ""}`.slice(0, 500) }];
+    rows = [{ ...base, ...onTrust, account: "trust", kind: "income", category: "trust_activity", counterparty, payment_method: label(method), description: `${description || `Deposit from ${counterparty}`}${checkNumber ? ` · their check #${checkNumber}` : ""}`.slice(0, 500) }];
   } else if (type === "trust_disbursement" || type === "trust_to_operating") {
     const out = type === "trust_disbursement";
     if (out && !counterparty) throw new InvoiceError("Enter who the money is paid to.");
     if (out && !TRUST_OUT_METHODS.some(([k]) => k === method)) throw new InvoiceError("Money leaves a trust account only by trust check or bank transfer (no cash or ATM withdrawals).");
-    if (out && method === "check" && !checkNumber) throw new InvoiceError("Enter the trust check number.");
+    if (out && method === "check" && !checkNumber && needCheckNo) throw new InvoiceError("Enter the trust check number.");
     const live = (await entries(orgId, "trust", { matterId: m.id })).filter(counts);
     const bal = round2(live.reduce((n, e) => n + signed(e), 0));
     if (amount > bal + 0.001)
       throw new InvoiceError(`Only $${bal.toFixed(2)} is held in trust for this matter, so $${amount.toFixed(2)} can't be paid out. A client's trust balance can never go below zero.`);
     const trustRow = out
-      ? { ...base, account: "trust", kind: "expense", category: "trust_activity", counterparty, payment_method: methodLabel(method), check_number: method === "check" ? checkNumber : null, description: description || `Paid to ${counterparty}` }
-      : { ...base, account: "trust", kind: "transfer", category: "trust_activity", counterparty: "Operating account", payment_method: "Transfer to operating", description: description || "Earned fees moved to operating" };
-    rows = out ? [trustRow] : [trustRow, { ...base, account: "operating", kind: "income", category: "retainer_earned", counterparty: "Trust account", payment_method: "From trust", description: description || "Earned fees received from trust" }];
+      ? { ...base, ...onTrust, account: "trust", kind: "expense", category: "trust_activity", counterparty, payment_method: label(method), check_number: method === "check" ? checkNumber : null, description: description || `Paid to ${counterparty}` }
+      : { ...base, ...onTrust, account: "trust", kind: "transfer", category: "trust_activity", counterparty: "Operating account", payment_method: "Transfer to operating", description: description || "Earned fees moved to operating" };
+    rows = out ? [trustRow] : [trustRow, { ...base, ...onOp, account: "operating", kind: "income", category: "retainer_earned", counterparty: "Trust account", payment_method: "From trust", description: description || "Earned fees received from trust" }];
   } else if (type === "operating_payment") {
     if (!counterparty) throw new InvoiceError("Enter who paid.");
-    rows = [{ ...base, account: "operating", kind: "income", category: "legal_fees", counterparty, payment_method: methodLabel(method || "other"), description: `${description || `Payment from ${counterparty}`}${checkNumber ? ` · their check #${checkNumber}` : ""}`.slice(0, 500) }];
+    rows = [{ ...base, ...onOp, account: "operating", kind: "income", category: "legal_fees", counterparty, payment_method: label(method || "other"), description: `${description || `Payment from ${counterparty}`}${checkNumber ? ` · their check #${checkNumber}` : ""}`.slice(0, 500) }];
   } else if (type === "operating_expense") {
     if (!counterparty) throw new InvoiceError("Enter who the check or payment is to.");
     if (!OPERATING_OUT_METHODS.some(([k]) => k === method)) throw new InvoiceError("Choose how it was paid.");
-    if (method === "check" && !checkNumber) throw new InvoiceError("Enter the check number.");
+    if (method === "check" && !checkNumber && needCheckNo) throw new InvoiceError("Enter the check number.");
     rows = [
       {
         ...base,
+        ...onOp,
         account: "operating",
         kind: "expense",
         category: b.reimbursable === false ? "other_expense" : "client_costs",
         reimbursable: b.reimbursable !== false,
         counterparty,
-        payment_method: methodLabel(method),
+        payment_method: label(method),
         check_number: method === "check" ? checkNumber : null,
         description: description || `Paid to ${counterparty}`,
       },
@@ -211,6 +233,10 @@ export async function recordEntry(orgId: string, userId: string, b: Body) {
   const r = await db().from("acct_transactions").insert(rows);
   if (r.error?.code === "23505") throw new InvoiceError(`Check #${checkNumber} is already on the ${trust ? "trust" : "operating"} register. Each check number is used once.`);
   check(r);
+  // Our own check written: that account's next check number moves on.
+  const wrote = rows.find((x) => x.check_number);
+  const bank = wrote ? (wrote.account === "trust" ? trustBank : opBank) : null;
+  if (wrote && bank) await bumpCheckNumber(orgId, bank.id, String(wrote.check_number));
 }
 
 // Voiding keeps the entry on the register, crossed out, with who and why.
