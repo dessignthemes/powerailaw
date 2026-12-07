@@ -71,7 +71,7 @@ function parseDate(iso: string) {
 }
 
 function toISODate(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function formatDateLabel(iso: string) {
@@ -195,23 +195,37 @@ export default function NewEventModal({
   const [matterOpen, setMatterOpen] = useState(false);
   const [matterSearch, setMatterSearch] = useState("");
 
-  function shiftTime(which: "start" | "end", delta: number) {
-    if (which === "start") {
-      setStart(minutesToTime(timeToMinutes(start) + delta));
-    } else {
-      setEnd(minutesToTime(timeToMinutes(end) + delta));
+  // Moving the start moves the end with it (same length); the end can't go before the start.
+  const addDays = (iso: string, n: number) => {
+    const d = parseDate(iso);
+    d.setDate(d.getDate() + n);
+    return toISODate(d);
+  };
+  function setStartTime(t: string) {
+    const length = (endDate > date ? 1440 : 0) + timeToMinutes(end) - timeToMinutes(start);
+    setStart(t);
+    if (endDate === date || length < 1440) {
+      const endMins = timeToMinutes(t) + Math.max(length, 0);
+      setEnd(minutesToTime(endMins));
+      setEndDate(endMins >= 1440 ? addDays(date, 1) : date);
     }
+  }
+  function setEndTime(t: string) {
+    setEnd(t);
+    if (endDate === date && timeToMinutes(t) <= timeToMinutes(start)) setEndDate(addDays(date, 1)); // e.g. 11 PM – 1 AM
+  }
+  function shiftTime(which: "start" | "end", delta: number) {
+    if (which === "start") setStartTime(minutesToTime(timeToMinutes(start) + delta));
+    else setEndTime(minutesToTime(timeToMinutes(end) + delta));
   }
 
   function shiftDate(which: "start" | "end", delta: number) {
     if (which === "start") {
-      const d = parseDate(date);
-      d.setDate(d.getDate() + delta);
-      setDate(toISODate(d));
+      setDate(addDays(date, delta));
+      setEndDate(addDays(endDate, delta));
     } else {
-      const d = parseDate(endDate);
-      d.setDate(d.getDate() + delta);
-      setEndDate(toISODate(d));
+      const next = addDays(endDate, delta);
+      if (next >= date) setEndDate(next);
     }
   }
 
@@ -277,7 +291,8 @@ export default function NewEventModal({
         <div className="px-7 py-5 flex flex-col gap-5">
           <div className="flex items-center gap-3">
             <TimeDateBox
-              timeLabel={start}
+              time={start}
+              onTimeChange={setStartTime}
               dateLabel={formatDateLabel(date)}
               onTimePrev={() => shiftTime("start", -30)}
               onTimeNext={() => shiftTime("start", 30)}
@@ -286,7 +301,8 @@ export default function NewEventModal({
             />
             <span className="text-muted">–</span>
             <TimeDateBox
-              timeLabel={end}
+              time={end}
+              onTimeChange={setEndTime}
               dateLabel={formatDateLabel(endDate)}
               onTimePrev={() => shiftTime("end", -30)}
               onTimeNext={() => shiftTime("end", 30)}
