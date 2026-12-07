@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mail, MessageSquare, ArrowDownLeft, ArrowUpRight, Loader2, RefreshCw, X, ExternalLink, Trash2, Paperclip, Forward } from "lucide-react";
+import { Mail, MessageSquare, ArrowDownLeft, ArrowUpRight, Loader2, RefreshCw, X, ExternalLink, Trash2, Paperclip, Forward, ChevronDown, ChevronRight, FileText, Download } from "lucide-react";
+import PdfPreview from "@/components/pdf/PdfPreview";
+import { versionDownloadUrl } from "@/lib/pdf/upload";
 import { numberOf, type Matter } from "@/components/NewMatterModal";
 import type { Client } from "@/components/NewClientModal";
 import SecureMessages from "@/components/matters/SecureMessages";
@@ -31,7 +33,9 @@ type Msg = {
   bodyText: string | null;
   webLink: string | null;
   hasAttachments: boolean;
+  docs?: Doc[]; // the email's attachments saved in the matter's Documents
 };
+type Doc = { id: string; title: string; versionId: string; fileType: string | null };
 type Conn = { provider: "google" | "microsoft"; email: string | null; status: string };
 
 const SOURCE: Record<Msg["source"], string> = {
@@ -171,6 +175,12 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
       <MessageList
         list={list ? list.filter((m) => m.channel !== "sms") : null}
         onOpen={(m) => void openMsg(m)}
+        matterId={matter.id}
+        onSaved={() => {
+          getJson<{ messages: Msg[] }>(`/api/matters/${matter.id}/messages`)
+            .then((d) => setList(d.messages))
+            .catch(() => undefined);
+        }}
         empty={
           <>
             <Mail size={20} strokeWidth={1.5} className="text-muted" />
@@ -491,9 +501,44 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
   );
 }
 
-function MessageList({ list, onOpen, empty }: { list: Msg[] | null; onOpen: (m: Msg) => void; empty: React.ReactNode }) {
+// Emails like LEAP's correspondence list: each email on its own row (SENT to /
+// RECEIVED from, subject, date), with its attachments listed underneath as the
+// matter's documents (open or preview them from here).
+function MessageList({ list, onOpen, empty, matterId, onSaved }: { list: Msg[] | null; onOpen: (m: Msg) => void; empty: React.ReactNode; matterId?: string; onSaved?: () => void }) {
+  const [closed, setClosed] = useState<Set<string>>(new Set());
+  const [preview, setPreview] = useState<Doc | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const toggle = (id: string) => setClosed((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set(s).add(id)));
+  async function openDoc(d: Doc) {
+    if (d.fileType === "pdf" || /\.pdf$/i.test(d.title)) return setPreview(d);
+    try {
+      window.open(await versionDownloadUrl(d.versionId, true), "_blank", "noopener");
+    } catch {
+      setProblem("That document couldn't be opened. Try it from the Documents tab.");
+    }
+  }
+  async function saveAll(m: Msg) {
+    if (!matterId || !m.provider || !m.messageId) return;
+    setSaving(m.id);
+    setProblem(null);
+    try {
+      const d = await getJson<{ added: string[]; skipped: { name: string; why: string }[] }>(`/api/mail/messages/${encodeURIComponent(m.messageId)}/attachments/save`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: m.provider, matterId, all: true }),
+      });
+      if (d.skipped.length) setProblem(`Not saved: ${d.skipped.map((x) => `${x.name} (${x.why})`).join("; ")}.`);
+      onSaved?.();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setSaving(null);
+    }
+  }
   return (
     <div className="rounded-2xl overflow-hidden border border-line">
+      {problem && <div className="px-4 py-2.5 text-[12.5px] bg-[#FDF1E7] text-[#8A4B14] border-b border-line">{problem}</div>}
       {list === null ? (
         <div className="p-6 text-[13px] text-muted flex items-center gap-2">
           <Loader2 size={14} className="animate-spin" /> Loading…
@@ -504,27 +549,89 @@ function MessageList({ list, onOpen, empty }: { list: Msg[] | null; onOpen: (m: 
         list.map((m, i) => {
           const Icon = m.channel === "sms" ? MessageSquare : Mail;
           const Dir = m.direction === "out" ? ArrowUpRight : ArrowDownLeft;
-          const who = m.channel === "sms" ? m.phone ?? "Text" : m.direction === "out" ? `To: ${m.to || "—"}` : m.fromName || m.fromEmail;
+          const email = m.channel !== "sms";
+          const who = m.channel === "sms" ? m.phone ?? "Text" : m.direction === "out" ? m.to || "—" : m.fromName || m.fromEmail;
+          const docs = m.docs ?? [];
+          const isOpen = !closed.has(m.id);
+          const unsaved = email && m.hasAttachments && !docs.length;
           return (
-            <button key={m.id} onClick={() => onOpen(m)} className={`w-full text-left flex items-start gap-3 px-4 py-3 hover:bg-card-alt transition-colors ${i ? "border-t border-line" : ""}`}>
-              <span className="relative mt-0.5 flex-shrink-0">
-                <Icon size={16} strokeWidth={1.75} className="text-muted" />
-                <Dir size={11} strokeWidth={2.25} className={`absolute -right-1.5 -bottom-1 ${m.direction === "out" ? "text-[#3B82F6]" : "text-green-600"}`} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="text-[13.5px] font-medium truncate">{who}</span>
-                  {m.hasAttachments && <Paperclip size={12} className="text-muted flex-shrink-0" />}
-                  <span className="ml-auto text-[12px] text-muted flex-shrink-0">{when(m.sentAt)}</span>
-                </span>
-                {m.subject && <span className="block text-[13px] truncate">{m.subject}</span>}
-                <span className="block text-[12.5px] text-muted truncate">{m.snippet}</span>
-              </span>
-              <span className="hidden sm:inline text-[11px] text-muted bg-card-alt rounded-md px-1.5 py-0.5 flex-shrink-0 mt-0.5">{SOURCE[m.source]}</span>
-            </button>
+            <div key={m.id} className={i ? "border-t border-line" : ""}>
+              <div className="flex items-start">
+                {email && (docs.length > 0 || unsaved) ? (
+                  <button onClick={() => toggle(m.id)} aria-label={isOpen ? "Hide attachments" : "Show attachments"} className="pl-2 pr-0 pt-3.5 text-muted hover:text-ink">
+                    {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  </button>
+                ) : (
+                  email && <span className="w-[22px] flex-shrink-0" />
+                )}
+                <button onClick={() => onOpen(m)} className="flex-1 min-w-0 text-left flex items-start gap-3 px-3 py-3 hover:bg-card-alt transition-colors">
+                  <span className="relative mt-0.5 flex-shrink-0">
+                    <Icon size={16} strokeWidth={1.75} className="text-muted" />
+                    <Dir size={11} strokeWidth={2.25} className={`absolute -right-1.5 -bottom-1 ${m.direction === "out" ? "text-[#3B82F6]" : "text-green-600"}`} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    {m.subject && <span className="block text-[13.5px] font-medium truncate">{m.subject}</span>}
+                    <span className="flex items-center gap-2 mt-0.5">
+                      {email && (
+                        <span className={`text-[10.5px] font-bold tracking-wide rounded px-1.5 py-[1px] flex-shrink-0 ${m.direction === "out" ? "bg-[#2B6CB0] text-white" : "bg-[#2F7D4F] text-white"}`}>
+                          {m.direction === "out" ? "SENT" : "RECEIVED"}
+                        </span>
+                      )}
+                      <span className="text-[12.5px] text-muted truncate">{who}</span>
+                      {m.hasAttachments && <Paperclip size={12} className="text-muted flex-shrink-0" />}
+                      <span className="ml-auto text-[12px] text-muted flex-shrink-0">{when(m.sentAt)}</span>
+                    </span>
+                    {!email && <span className="block text-[12.5px] text-muted truncate">{m.snippet}</span>}
+                  </span>
+                  <span className="hidden sm:inline text-[11px] text-muted bg-card-alt rounded-md px-1.5 py-0.5 flex-shrink-0 mt-0.5">{SOURCE[m.source]}</span>
+                </button>
+              </div>
+              {email && isOpen && docs.length > 0 && (
+                <div className="pb-1.5">
+                  {docs.map((d) => (
+                    <div key={d.id} className="group flex items-center gap-2.5 pl-[58px] pr-4 py-1.5 hover:bg-card-alt">
+                      <FileText size={14} strokeWidth={1.75} className="text-muted flex-shrink-0" />
+                      <button onClick={() => void openDoc(d)} className="text-[13px] truncate text-left hover:underline underline-offset-2" title={`Open ${d.title}`}>
+                        {d.title}
+                      </button>
+                      <span className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100">
+                        <button
+                          onClick={async () => {
+                            try {
+                              window.open(await versionDownloadUrl(d.versionId, true), "_blank", "noopener");
+                            } catch {
+                              setProblem("That document couldn't be downloaded.");
+                            }
+                          }}
+                          title="Download"
+                          aria-label={`Download ${d.title}`}
+                          className="w-6 h-6 rounded-full hover:bg-chip flex items-center justify-center text-muted"
+                        >
+                          <Download size={12} />
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {unsaved && isOpen && (
+                <div className="flex items-center gap-2.5 pl-[58px] pr-4 pb-2.5 text-[12.5px] text-muted">
+                  <Paperclip size={13} className="flex-shrink-0" />
+                  <span>The attachments are only in the email so far.</span>
+                  {m.mine && m.provider && m.messageId && matterId ? (
+                    <button onClick={() => void saveAll(m)} disabled={saving === m.id} className="ml-1 flex items-center gap-1.5 bg-chip hover:bg-btn rounded-full px-2.5 py-0.5 text-[12px] font-medium text-ink disabled:opacity-50">
+                      {saving === m.id && <Loader2 size={11} className="animate-spin" />} Save to Documents
+                    </button>
+                  ) : (
+                    <span>(Only the person whose mailbox it&apos;s in can save them.)</span>
+                  )}
+                </div>
+              )}
+            </div>
           );
         })
       )}
+      {preview && <PdfPreview documentId={preview.id} versionId={preview.versionId} title={preview.title} subtitle="Attachment saved in this matter's Documents" onClose={() => setPreview(null)} />}
     </div>
   );
 }

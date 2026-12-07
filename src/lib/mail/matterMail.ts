@@ -43,6 +43,8 @@ export type MatterMessage = {
   bodyText: string | null;
   webLink: string | null;
   hasAttachments: boolean;
+  // The email's attachments saved in the matter's Documents (shown under the email).
+  docs?: { id: string; title: string; versionId: string; fileType: string | null }[];
   createdAt: string;
 };
 
@@ -286,7 +288,7 @@ async function copyAttachments(o: {
   const chosen = (o.picks ?? o.msg.attachments.map((a, index) => ({ index, name: a.name })))
     .filter((p) => p.index >= 0 && p.index < o.msg.attachments.length)
     .map((p) => ({ index: p.index, name: keepExtension(p.name, o.msg.attachments[p.index].name) }));
-  const note = `Attachment from email: ${o.msg.subject || "(no subject)"} (${o.msg.from || "unknown sender"})`.slice(0, 300);
+  const note = attachmentNote(o.msg.subject, o.msg.from);
 
   // Already on this matter from this email?
   const { data: existing } = await db()
@@ -341,6 +343,9 @@ async function copyAttachments(o: {
   return { added, skipped };
 }
 
+// The note on a document copied from an email; also how the matter's email list finds them.
+const attachmentNote = (subject: string, from: string) => `Attachment from email: ${subject || "(no subject)"} (${from || "unknown sender"})`.slice(0, 300);
+
 // A new name keeps the file's own extension ("Loan approval" → "Loan approval.pdf"),
 // so the file still opens as the right kind of document.
 function keepExtension(name: string, original: string) {
@@ -359,13 +364,13 @@ export async function saveAttachmentsToMatter(
   provider: MailProvider,
   messageId: string,
   matterId: string,
-  picks: { index: number; name: string }[]
+  picks: { index: number; name: string }[] | "all"
 ) {
   await matterOf(orgId, matterId);
-  if (!picks.length) throw new MatterMailError(400, "Pick at least one attachment.");
+  if (picks !== "all" && !picks.length) throw new MatterMailError(400, "Pick at least one attachment.");
   const { token, email } = await getAccessToken(userId, provider);
   const msg = await fetchFull(provider, token, messageId, email);
-  return copyAttachments({ orgId, userId, userEmail: email, matterId, provider, token, messageId, msg, picks });
+  return copyAttachments({ orgId, userId, userEmail: email, matterId, provider, token, messageId, msg, picks: picks === "all" ? undefined : picks });
 }
 
 // ── Matter ────────────────────────────────────────────────────────────────────
@@ -377,7 +382,27 @@ export async function listMatterMessages(orgId: string, userId: string, matterId
     if (missingTable(error)) throw setup();
     throw error;
   }
-  return ((data ?? []) as Row[]).map((r) => toMessage(r, userId));
+  const messages = ((data ?? []) as Row[]).map((r) => toMessage(r, userId));
+  // Each email's attachments in Documents: copied with the note "Attachment from email: <subject> (<from>)".
+  const notes = new Map<string, MatterMessage>();
+  for (const m of messages) if (m.channel === "email" && m.hasAttachments) notes.set(attachmentNote(m.subject, m.fromName), m);
+  if (notes.size) {
+    const { data: docs } = await db()
+      .from("documents")
+      .select("id, title, document_versions(id, note, file_type, version_number)")
+      .eq("org_id", orgId)
+      .eq("matter_id", matterId)
+      .limit(2000);
+    for (const d of (docs ?? []) as { id: string; title: string; document_versions?: { id: string; note: string | null; file_type?: string | null; version_number: number }[] }[]) {
+      const versions = [...(d.document_versions ?? [])].sort((a, b) => b.version_number - a.version_number);
+      const from = versions.find((v) => v.note && notes.has(v.note));
+      if (!from) continue;
+      const m = notes.get(from.note!)!;
+      (m.docs ??= []).push({ id: d.id, title: d.title, versionId: versions[0].id, fileType: versions[0].file_type ?? null });
+    }
+    for (const m of notes.values()) m.docs?.sort((a, b) => a.title.localeCompare(b.title));
+  }
+  return messages;
 }
 
 // Looks in the signed-in person's mailbox(es) for emails carrying the matter
