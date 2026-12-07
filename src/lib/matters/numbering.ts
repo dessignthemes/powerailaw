@@ -19,6 +19,10 @@ export const SUGGESTED_CODES: Record<string, { code: string; label: string }[]> 
   // Prefixes the firm already uses on its matter numbers.
   "Real Estate Purchase": [{ code: "REP", label: "Purchase" }],
   "Real Estate Sale": [{ code: "RES", label: "Sale" }],
+  "Mortgage / Deed": [
+    { code: "DEED", label: "Deed prep" },
+    { code: "MTG", label: "Mortgage & note" },
+  ],
   "Immigration – General": [{ code: "IL", label: "Immigration" }],
   "Collections & Debt": [{ code: "COL", label: "Collections" }],
   "Debt Collection": [{ code: "COL", label: "Collections" }],

@@ -67,6 +67,7 @@ export const PRACTICE_AREA_LIST = [
   "Real Estate Purchase",
   "Real Estate Sale",
   "Refinance / Mortgage",
+  "Mortgage / Deed", // deed preparation, mortgage & note
   "Commercial Real Estate",
   "Trust Administration",
   "Debt Collection",
