@@ -199,7 +199,7 @@ async function saveEmail(opts: {
   return (data as { id: string }).id;
 }
 
-// ── Inbox ─────────────────────────────────────────────────────────────────
+// ── Inbox ─────────────────────────────────────────────────────────────────────
 
 // The matter each listed email is on. Emails carrying a matter number, or in a
 // thread already on a matter, are saved to that matter here (summary only;
@@ -244,7 +244,9 @@ export async function matchInbox(orgId: string, userId: string, provider: MailPr
 }
 
 // Tag an email in the Inbox to a matter (matterId null takes it off).
-export async function tagEmail(orgId: string, userId: string, provider: MailProvider, messageId: string, matterId: string | null) {
+// `later`: copy the attachments after answering (the Inbox's File to matter), so
+// filing an email with several attachments doesn't keep the person waiting.
+export async function tagEmail(orgId: string, userId: string, provider: MailProvider, messageId: string, matterId: string | null, opts?: { later?: (task: () => Promise<unknown>) => void }) {
   if (!matterId) {
     const row = await findRow(orgId, provider, messageId);
     if (row) await db().from("matter_messages").delete().eq("id", row.id);
@@ -254,7 +256,12 @@ export async function tagEmail(orgId: string, userId: string, provider: MailProv
   const { token, email } = await getAccessToken(userId, provider);
   const msg = await fetchFull(provider, token, messageId, email);
   await saveEmail({ orgId, userId, matterId, provider, mailbox: email, msg, source: "tagged", move: true });
-  const attachments = await copyAttachments({ orgId, userId, userEmail: email, matterId, provider, token, messageId, msg });
+  const copy = () => copyAttachments({ orgId, userId, userEmail: email, matterId, provider, token, messageId, msg });
+  if (opts?.later && msg.attachments.length) {
+    opts.later(() => copy().catch((e) => console.error("Copying email attachments to Documents failed:", e)));
+    return { ...matter, attachmentsPending: msg.attachments.length };
+  }
+  const attachments = await copy();
   return { ...matter, attachments };
 }
 
@@ -294,20 +301,16 @@ async function copyAttachments(o: {
       .map((d) => d.title)
   );
 
-  for (const c of chosen) {
+  // A few at a time (each is downloaded from the mailbox and stored), in their own order.
+  const results: ({ added: string } | { skipped: { name: string; why: string } } | null)[] = new Array(chosen.length).fill(null);
+  const one = async (c: (typeof chosen)[number]) => {
     const i = c.index;
     const a = o.msg.attachments[i];
     const name = c.name;
-    if (already.has(name)) continue;
+    if (already.has(name)) return null;
     const type = fileTypeFromName(name);
-    if (!type) {
-      skipped.push({ name, why: "this kind of file can't be stored in Documents" });
-      continue;
-    }
-    if (a.size > MAX_DOCUMENT_BYTES) {
-      skipped.push({ name, why: "it's over 100 MB" });
-      continue;
-    }
+    if (!type) return { skipped: { name, why: "this kind of file can't be stored in Documents" } };
+    if (a.size > MAX_DOCUMENT_BYTES) return { skipped: { name, why: "it's over 100 MB" } };
     try {
       const file = o.provider === "google" ? await getGmailAttachment(o.token, o.messageId, i) : await getOutlookAttachment(o.token, o.messageId, i);
       if (file.bytes.length > MAX_DOCUMENT_BYTES) throw new Error("too big");
@@ -315,11 +318,25 @@ async function copyAttachments(o: {
       const up = await db().storage.from(DOCUMENTS_BUCKET).upload(path, file.bytes, { contentType: FILE_TYPES[type].mime, upsert: false });
       if (up.error) throw up.error;
       await createDocumentFromUpload({ orgId: o.orgId, matterId: o.matterId, userId: o.userId, userEmail: o.userEmail, title: name, path, note });
-      added.push(name);
+      return { added: name };
     } catch (e) {
       console.error("Copying an email attachment to Documents failed:", e);
-      skipped.push({ name, why: "the file couldn't be read (it may be damaged or password-protected)" });
+      return { skipped: { name, why: "the file couldn't be read (it may be damaged or password-protected)" } };
     }
+  };
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(3, chosen.length) }, async () => {
+      while (next < chosen.length) {
+        const k = next++;
+        results[k] = await one(chosen[k]);
+      }
+    })
+  );
+  for (const r of results) {
+    if (!r) continue;
+    if ("added" in r) added.push(r.added);
+    else skipped.push(r.skipped);
   }
   return { added, skipped };
 }
@@ -328,7 +345,7 @@ async function copyAttachments(o: {
 // so the file still opens as the right kind of document.
 function keepExtension(name: string, original: string) {
   const ext = original.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? "";
-  let n = String(name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim();
+  let n = String(name ?? "").replace(/[\\/:*?"<>|]/g, " ").replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim(); // also drops control characters
   if (!n) n = original;
   if (ext && !n.toLowerCase().endsWith(ext.toLowerCase())) n = `${n}${ext}`;
   return n.slice(0, 200);
@@ -351,7 +368,7 @@ export async function saveAttachmentsToMatter(
   return copyAttachments({ orgId, userId, userEmail: email, matterId, provider, token, messageId, msg, picks });
 }
 
-// ── Matter ────────────────────────────────────────────────────────────────
+// ── Matter ────────────────────────────────────────────────────────────────────
 
 export async function listMatterMessages(orgId: string, userId: string, matterId: string): Promise<MatterMessage[]> {
   await matterOf(orgId, matterId);
