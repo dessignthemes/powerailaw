@@ -1,4 +1,4 @@
-/* ── Dark mode ───────────────────────────────────────────────────────────────
+/* ── Dark mode ───────────────────────────────────────────────────────────────────────────
    Turned on by the sun/moon button in the top bar (src/components/ThemeToggle.tsx),
    which sets <html data-theme="dark"> on the dashboard pages only (sign-in and the
    client portal always stay light). */
@@ -188,3 +188,17 @@ html[data-theme="dark"] .text-\[\#9D2C63\]{color:#F0A9CB}
 html[data-theme="dark"] .bg-\[\#F1ECFB\]{background-color:#2a2338}
 html[data-theme="dark"] .border-\[\#D9CCF2\]{border-color:#463a63}
 html[data-theme="dark"] .text-\[\#5B3FA0\]{color:#c2aef2}
+
+/* Task "Instructions from …" box (light blue in light mode): dark blue in dark mode,
+   so its light text and blue heading are readable. */
+html[data-theme="dark"] .bg-\[\#F3F7FD\]{background-color:#1f2a3a}
+html[data-theme="dark"] .border-\[\#D8E2F2\]{border-color:#2f3a4f}
+
+/* Switches with their words inside (e.g. "Auto-start" on a task's timer, "Unread only"
+   in the Inbox): the words sit on the window's background; only the small track
+   (the span holding the knob) and the knob are coloured. */
+html[data-theme="dark"] [role="switch"]:has(> span > span) { background-color: transparent !important; }
+html[data-theme="dark"] [role="switch"]:has(> span > span) > span:not(:has(> span)) { background-color: transparent !important; }
+html[data-theme="dark"] [role="switch"]:has(> span > span) > span:has(> span) { background-color: #3a404c !important; }
+html[data-theme="dark"] [role="switch"][aria-checked="true"]:has(> span > span) > span:has(> span) { background-color: #7f9bd6 !important; }
+html[data-theme="dark"] [role="switch"]:has(> span > span) > span > span { background-color: #e8e9ec !important; }
