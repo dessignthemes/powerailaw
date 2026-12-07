@@ -130,6 +130,7 @@ export default function AiTemplatesPage() {
     setWorkflowModal(null);
     setOpen({ ...d });
     setEditorKey((k) => k + 1);
+    if (d.id) setReload((r) => r + 1); // saved straight away ("Save as new template"): show it in the list
   };
   const filterFn = (t: DocTemplate) => (!cat || t.category === cat) && (!q.trim() || `${t.name} ${t.description}`.toLowerCase().includes(q.trim().toLowerCase()));
   const wfCategory = (t: TaskTemplate) => {

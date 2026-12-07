@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X, Loader2, Sparkles, ClipboardPaste, FileUp } from "lucide-react";
+import { X, Loader2, Sparkles, ClipboardPaste, FileUp, Save } from "lucide-react";
 import { TEMPLATE_CATEGORIES, type TemplateField } from "@/lib/docTemplates/format";
 import { readJson, input, btn } from "@/components/docTemplates/shared";
 
-export type Draft = { name: string; category: string; description: string; body: string; fields: TemplateField[]; source: "ai" | "paste" | "upload" | "blank"; notes?: string };
+export type Draft = { id?: string; name: string; category: string; description: string; body: string; fields: TemplateField[]; source: "ai" | "paste" | "upload" | "blank"; notes?: string }; // id: already saved
 
 const EXAMPLES = [
   "NJ attorney review letter for a buyer, disapproving the contract and proposing three changes",
@@ -104,7 +104,27 @@ export function FromTextModal({ initialText = "", initialName = "", source, onCl
   const [name, setName] = useState(initialName);
   const [useAi, setUseAi] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Save as new: keeps the text exactly as it is, saved straight away (no AI).
+  async function saveAsIs() {
+    setSaving(true);
+    setError(null);
+    try {
+      const body = text.replace(/\r\n?/g, "\n");
+      const d = await fetch("/api/doc-templates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim() || "New template", category: "", description: "", body, fields: [], source }),
+      }).then(readJson);
+      const t = d.template as Draft & { id: string };
+      onDraft({ id: t.id, name: t.name, category: t.category, description: t.description, body: t.body, fields: t.fields, source });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function go() {
     setBusy(true);
     setError(null);
@@ -122,7 +142,7 @@ export function FromTextModal({ initialText = "", initialName = "", source, onCl
     }
   }
   return (
-    <Frame title={source === "upload" ? "Template from the uploaded file" : "Template from pasted text"} icon={source === "upload" ? <FileUp size={17} /> : <ClipboardPaste size={17} />} onClose={onClose} busy={busy}>
+    <Frame title={source === "upload" ? "Template from the uploaded file" : "Template from pasted text"} icon={source === "upload" ? <FileUp size={17} /> : <ClipboardPaste size={17} />} onClose={onClose} busy={busy || saving}>
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Template name (optional)" className={`${input} w-full mb-2`} />
       <textarea
         autoFocus={!initialText}
@@ -141,10 +161,18 @@ export function FromTextModal({ initialText = "", initialName = "", source, onCl
       </label>
       {error && <div className="mt-3 rounded-xl bg-[#FDECEC] text-[#9F1D1D] px-4 py-3">{error}</div>}
       <div className="flex justify-end gap-2 mt-5">
-        <button onClick={onClose} disabled={busy} className="px-4 py-2 rounded-full hover:bg-chip font-medium">
+        <button onClick={onClose} disabled={busy || saving} className="px-4 py-2 rounded-full hover:bg-chip font-medium">
           Cancel
         </button>
-        <button onClick={() => void go()} disabled={busy || text.trim().length < 40} className={btn}>
+        <button
+          onClick={() => void saveAsIs()}
+          disabled={busy || saving || !text.trim()}
+          title="Saves the text exactly as it is, with no AI. You can add fill-in fields later in the editor."
+          className="px-4 py-2 rounded-full border border-line bg-white hover:bg-chip font-medium flex items-center gap-2 disabled:opacity-50"
+        >
+          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save as new template
+        </button>
+        <button onClick={() => void go()} disabled={busy || saving || text.trim().length < 40} className={btn}>
           {busy && <Loader2 size={14} className="animate-spin" />} {busy ? "Working… (20–60 s)" : useAi ? "Make template with AI" : "Make template"}
         </button>
       </div>
