@@ -493,14 +493,72 @@ export async function getEventDetail(userId: string, provider: MailProvider, raw
   };
 }
 
-// Deletes the event from the person's own Outlook / Google calendar.
-export async function deleteSyncedEvent(userId: string, provider: MailProvider, rawId: string): Promise<void> {
+// Deletes the event from the person's own Outlook / Google calendar. For an
+// Outlook meeting it also says who was invited, so the "Canceled:" copies left in
+// colleagues' Outlook calendars can be cleared (removeCanceledCopies).
+export async function deleteSyncedEvent(userId: string, provider: MailProvider, rawId: string): Promise<{ uid: string; invited: string[] } | null> {
   if (!EVENT_ID.test(rawId)) throw new MailError("provider_error", "This event no longer exists in the calendar.");
   const { token } = await getAccessToken(userId, provider, "calendar");
   const id = encodeURIComponent(rawId);
   const url =
     provider === "google" ? `https://www.googleapis.com/calendar/v3/calendars/primary/events/${id}` : `https://graph.microsoft.com/v1.0/me/events/${id}`;
+  let meeting: { uid: string; invited: string[] } | null = null;
+  if (provider === "microsoft") {
+    try {
+      const e = (await (await calFetch(`${url}?$select=iCalUId,attendees,organizer`, token)).json()) as {
+        iCalUId?: string;
+        attendees?: { emailAddress?: { address?: string } }[];
+        organizer?: { emailAddress?: { address?: string } };
+      };
+      const invited = [...(e.attendees ?? []).map((a) => a.emailAddress?.address), e.organizer?.emailAddress?.address]
+        .filter((x): x is string => !!x)
+        .map((x) => x.toLowerCase());
+      if (e.iCalUId && invited.length) meeting = { uid: e.iCalUId, invited: [...new Set(invited)] };
+    } catch {
+      /* deleting still goes ahead */
+    }
+  }
   await calFetch(url, token, { method: "DELETE" });
+  return meeting;
+}
+
+// When a meeting is deleted, Outlook sends a cancellation and leaves a
+// "Canceled: …" entry in each invited person's calendar until they remove it.
+// For colleagues in the firm who connected their Outlook calendar to LawPower,
+// that leftover entry is removed for them. (Runs after the delete answers.)
+export async function removeCanceledCopies(orgId: string, actingUserId: string, meeting: { uid: string; invited: string[] }) {
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const s = createAdminClient();
+  const { data: members } = await s.from("profiles").select("id").eq("org_id", orgId).neq("id", actingUserId).limit(200);
+  const ids = ((members ?? []) as { id: string }[]).map((m) => m.id);
+  if (!ids.length) return;
+  const { data: conns } = await s.from("oauth_connections").select("connected_by, account_email").eq("provider", "microsoft").in("connected_by", ids);
+  const who = ((conns ?? []) as { connected_by: string; account_email: string | null }[]).filter((c) => c.account_email && meeting.invited.includes(c.account_email.toLowerCase()));
+  if (!who.length) return;
+  const uid = meeting.uid.replace(/'/g, "''");
+  // The cancellation takes a moment to reach their calendar: look a few times.
+  for (const wait of [4000, 12000, 25000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    let left = 0;
+    for (const c of who) {
+      try {
+        const { token } = await getAccessToken(c.connected_by, "microsoft", "calendar");
+        const found = (await (await calFetch(`https://graph.microsoft.com/v1.0/me/events?$filter=${encodeURIComponent(`iCalUId eq '${uid}'`)}&$select=id,isCancelled`, token)).json()) as {
+          value?: { id: string; isCancelled?: boolean }[];
+        };
+        for (const e of found.value ?? []) {
+          if (!e.isCancelled) {
+            left++; // the cancellation hasn't arrived yet
+            continue;
+          }
+          await calFetch(`https://graph.microsoft.com/v1.0/me/events/${encodeURIComponent(e.id)}`, token, { method: "DELETE" }).catch(() => undefined);
+        }
+      } catch {
+        /* not connected for calendars, or needs reconnecting: they remove it themselves */
+      }
+    }
+    if (!left) return;
+  }
 }
 
 export type EventChanges = {

@@ -1,10 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getEventDetail, deleteSyncedEvent, updateSyncedEvent, colleagueEventDetail } from "@/lib/calendar/events";
+import { getEventDetail, deleteSyncedEvent, updateSyncedEvent, colleagueEventDetail, removeCanceledCopies } from "@/lib/calendar/events";
 import { getCurrentOrgId } from "@/lib/data/org";
 import { mailErrorResponse } from "@/lib/mail/api";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 type P = { params: Promise<{ id: string }> };
 
 function provider(request: Request) {
@@ -38,7 +39,12 @@ export async function DELETE(request: Request, { params }: P) {
     const p = provider(request);
     if (!p) return NextResponse.json({ error: "Unknown calendar." }, { status: 400 });
     const { id } = await params;
-    await deleteSyncedEvent(user.id, p, id);
+    const meeting = await deleteSyncedEvent(user.id, p, id);
+    // Clear the "Canceled:" entry Outlook leaves in invited colleagues' calendars.
+    if (meeting) {
+      const orgId = await getCurrentOrgId().catch(() => null);
+      if (orgId) after(() => removeCanceledCopies(orgId, user.id, meeting).catch((e) => console.error("Clearing canceled copies failed:", e)));
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
     return mailErrorResponse("DELETE /api/calendar/events/[id]", e);
