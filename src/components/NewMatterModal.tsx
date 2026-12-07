@@ -357,6 +357,24 @@ export default function NewMatterModal({
 
   const basics = (
     <>
+        {/* The title comes first: it's the one thing every matter needs. */}
+        <div className="px-7 pt-3 pb-1">
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Matter title"
+            aria-label="Matter title"
+            className="w-full bg-transparent outline-none text-[26px] font-medium placeholder:text-muted-light mb-2"
+            autoFocus
+          />
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Add description..."
+            rows={2}
+            className="w-full bg-transparent outline-none text-[14px] placeholder:text-muted resize-none"
+          />
+        </div>
         {needsNumber ? (
           <div className="px-7 pt-3 flex flex-col gap-4">
             <div>
@@ -464,22 +482,6 @@ export default function NewMatterModal({
           </div>
         )}
 
-        <div className="px-7 pt-4 pb-2">
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Matter title"
-            className="w-full bg-transparent outline-none text-[26px] font-medium placeholder:text-muted-light mb-2"
-            autoFocus
-          />
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Add description..."
-            rows={2}
-            className="w-full bg-transparent outline-none text-[14px] placeholder:text-muted resize-none"
-          />
-        </div>
 
         <div className="px-7 pt-3 pb-2 flex flex-wrap items-center gap-2">
           <GenericDropdown
@@ -729,6 +731,19 @@ export default function NewMatterModal({
           {/* Flat fee: the price from the firm's billing schedule (Settings → Time tracking). */}
           {billingType === "Flat fee" && <FlatFeePicker label="From fee schedule" onPick={(f) => setValue(String(f.price))} />}
         </div>
+        {/* What's still needed before Save works. */}
+        {!canSave && (
+          <div className="px-7 pb-5 -mt-2 text-[12.5px] text-[#9A5B13]">
+            To save:{" "}
+            {[
+              !title.trim() && "type a matter title",
+              !isEdit && !category && "pick a matter type",
+              !numberOk && (ownNumber !== null ? "check the matter number" : "pick an abbreviation"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        )}
     </>
   );
 
