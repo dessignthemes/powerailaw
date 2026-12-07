@@ -63,7 +63,7 @@ const reminderOptions = [
 
 const repeatOptions = ["Does not repeat", "Daily", "Weekly", "Monthly", "Yearly"];
 
-const typeOptions = ["Meeting", "Hearing", "Filing deadline", "Call", "Other"];
+const typeOptions = ["Meeting", "Consultation", "Hearing", "Filing deadline", "Call", "Other"];
 
 function parseDate(iso: string) {
   const [y, m, d] = iso.split("-").map(Number);
