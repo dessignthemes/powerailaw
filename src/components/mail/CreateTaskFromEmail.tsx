@@ -20,7 +20,7 @@ export function htmlToText(html: string) {
   doc.querySelectorAll("script, style, head").forEach((n) => n.remove());
   doc.querySelectorAll("br").forEach((n) => n.replaceWith("\n"));
   doc.querySelectorAll("p, div, tr, li, h1, h2, h3, h4, blockquote").forEach((n) => n.append("\n"));
-  return (doc.body.textContent ?? "").replace(/\u00a0/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return (doc.body.textContent ?? "").replace(/ /g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function emailHeader(email: MailSummary) {
@@ -197,10 +197,27 @@ export default function CreateTaskFromEmail({
           {matterOpen && (
             <>
               <ClickAway onClose={() => setMatterOpen(false)} />
-              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-20 bg-white border border-line rounded-2xl p-1.5">
+              {/* Above the click-away layer (z-40), so a click picks the matter instead of closing the list. */}
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 bg-white border border-line rounded-2xl p-1.5">
                 <div className="flex items-center gap-2 bg-[#F3F2F0] rounded-full px-3 py-1.5 mb-1">
                   <Search size={13} className="text-muted" />
-                  <input autoFocus value={matterQ} onChange={(e) => setMatterQ(e.target.value)} placeholder="Matter number or name" className="flex-1 bg-transparent outline-none text-[13.5px]" />
+                  <input
+                    autoFocus
+                    value={matterQ}
+                    onChange={(e) => setMatterQ(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && matterList[0]) {
+                        e.preventDefault();
+                        pickMatter(matterList[0].id);
+                      }
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setMatterOpen(false);
+                      }
+                    }}
+                    placeholder="Matter number or name (Enter picks the first)"
+                    className="flex-1 bg-transparent outline-none text-[13.5px]"
+                  />
                 </div>
                 <div className="max-h-[240px] overflow-y-auto">
                   {matterList.length === 0 ? (
