@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, X, ExternalLink, Search, Briefcase } from "lucide-react";
+import { Loader2, X, ExternalLink, Search, Briefcase, Paperclip } from "lucide-react";
 import ClickAway from "@/components/ClickAway";
 import { numberOf } from "@/components/NewMatterModal";
 import { matterTag } from "@/lib/mail/matterTag";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
-import { todayYmd, type TaskPriority } from "@/components/NewTaskModal";
+import { todayYmd, type TaskPriority, type TaskAttachment } from "@/components/NewTaskModal";
 import SelectBox from "@/components/SelectBox";
 import AssigneeMultiPicker from "@/components/tasks/AssigneeMultiPicker";
 import type { MailMessage, MailProvider, MailSummary } from "@/lib/mail/types";
@@ -92,6 +92,12 @@ export default function CreateTaskFromEmail({
   const [notes, setNotes] = useState(`${emailHeader(email)}\n\n${email.snippet}`);
   const notesEdited = useRef(false); // has the person typed in the notes yet?
   const [bodyState, setBodyState] = useState<"loading" | "full" | "preview">("loading");
+  // The email's attachments: saved to the matter's Documents and attached to the task,
+  // so the person it goes to can open them (they can't open the email in your mailbox).
+  const [files, setFiles] = useState<{ name: string; size: number }[]>([]);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
   // The full email (text + a link back to it in Outlook / Gmail) for the task notes.
   useEffect(() => {
@@ -102,6 +108,9 @@ export default function CreateTaskFromEmail({
         if (cancelled) return;
         const msg = d?.message;
         if (msg?.webLink) setLink(msg.webLink);
+        const atts = (msg?.attachments ?? []).map((a) => ({ name: a.name, size: a.size }));
+        setFiles(atts);
+        setPicked(new Set(atts.map((_, i) => i)));
         const body = (msg?.text?.trim() || (msg?.html ? htmlToText(msg.html) : "")).slice(0, MAX_BODY);
         if (!body) return setBodyState("preview");
         setBodyState("full");
@@ -114,9 +123,30 @@ export default function CreateTaskFromEmail({
     };
   }, [email, provider]);
 
-  function create() {
-    if (!title.trim()) return;
+  async function create() {
+    if (!title.trim() || busy) return;
     const boardId = board === "general" ? null : board;
+    let attachments: TaskAttachment[] = [];
+    if (picked.size) {
+      if (!matterId) return setProblem("Pick the matter first: the attachments are saved to its Documents so the assignee can open them. Or untick them.");
+      setBusy(true);
+      setProblem(null);
+      try {
+        const res = await fetch(`/api/mail/messages/${encodeURIComponent(email.id)}/attachments/save`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider, matterId, picks: [...picked].map((index) => ({ index, name: files[index]?.name ?? "" })) }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { docs?: TaskAttachment[]; skipped?: { name: string; why: string }[]; error?: string };
+        if (!res.ok) throw new Error(d.error ?? "The attachments couldn't be saved.");
+        attachments = d.docs ?? [];
+        if (d.skipped?.length && !attachments.length) throw new Error(`The attachments couldn't be saved: ${d.skipped.map((x) => `${x.name} (${x.why})`).join("; ")}.`);
+      } catch (e) {
+        setBusy(false);
+        return setProblem(`${(e as Error).message} Untick the attachments to create the task without them.`);
+      }
+      setBusy(false);
+    }
     try {
       window.localStorage.setItem(LAST_BOARD_KEY, board);
     } catch {
@@ -139,6 +169,7 @@ export default function CreateTaskFromEmail({
         comments: [],
         boardId,
         matterId,
+        ...(attachments.length ? { attachments } : {}),
       },
       boardId
     );
@@ -302,12 +333,44 @@ export default function CreateTaskFromEmail({
           )}
         </div>
 
+        {files.length > 0 && (
+          <div className="mb-4">
+            <label className="block text-[12.5px] font-medium text-muted mb-1">Attachments</label>
+            <div className="bg-white border border-line rounded-xl px-3.5 py-2 flex flex-col gap-1.5">
+              {files.map((f, i) => (
+                <label key={i} className="flex items-center gap-2 text-[13.5px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={picked.has(i)}
+                    onChange={(e) =>
+                      setPicked((s) => {
+                        const n = new Set(s);
+                        if (e.target.checked) n.add(i);
+                        else n.delete(i);
+                        return n;
+                      })
+                    }
+                    className="accent-black"
+                  />
+                  <Paperclip size={13} className="text-muted flex-shrink-0" />
+                  <span className="truncate flex-1">{f.name}</span>
+                  <span className="text-[12px] text-muted flex-shrink-0">{f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
+                </label>
+              ))}
+            </div>
+            <div className="text-[12px] text-muted mt-1">
+              {matter ? `Ticked files are saved to ${numberOf(matter) ?? "the matter"}'s Documents and attached to the task.` : "Pick a matter above to attach these: they're saved to its Documents and attached to the task."}
+            </div>
+          </div>
+        )}
+        {problem && <div className="mb-3 rounded-xl bg-[#FDECEC] text-[#B42318] px-3.5 py-2 text-[13px]">{problem}</div>}
+
         <div className="flex justify-end gap-2">
           <button onClick={onClose} className="px-4 py-2 rounded-full text-[13.5px] font-medium text-muted hover:text-ink">
             Cancel
           </button>
-          <button onClick={create} disabled={!title.trim()} className="bg-btn text-ink px-4 py-2 rounded-full text-[13.5px] font-medium hover:bg-btn-hover disabled:opacity-40">
-            Create task
+          <button onClick={() => void create()} disabled={!title.trim() || busy} className="flex items-center gap-1.5 bg-btn text-ink px-4 py-2 rounded-full text-[13.5px] font-medium hover:bg-btn-hover disabled:opacity-40">
+            {busy && <Loader2 size={13} className="animate-spin" />} {busy ? "Saving attachments…" : "Create task"}
           </button>
         </div>
       </div>

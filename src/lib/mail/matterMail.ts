@@ -284,7 +284,10 @@ async function copyAttachments(o: {
 }) {
   const added: string[] = [];
   const skipped: { name: string; why: string }[] = [];
-  if (!o.msg.attachments.length) return { added, skipped };
+  // The documents now in the matter for the chosen attachments (newly saved or saved before),
+  // so a task can be given them.
+  const docs: { documentId: string; versionId: string; name: string; fileType?: string }[] = [];
+  if (!o.msg.attachments.length) return { added, skipped, docs };
   const chosen = (o.picks ?? o.msg.attachments.map((a, index) => ({ index, name: a.name })))
     .filter((p) => p.index >= 0 && p.index < o.msg.attachments.length)
     .map((p) => ({ index: p.index, name: keepExtension(p.name, o.msg.attachments[p.index].name) }));
@@ -293,15 +296,17 @@ async function copyAttachments(o: {
   // Already on this matter from this email?
   const { data: existing } = await db()
     .from("documents")
-    .select("title, document_versions(note)")
+    .select("id, title, document_versions(id, note, version_number, file_type)")
     .eq("org_id", o.orgId)
     .eq("matter_id", o.matterId)
     .in("title", chosen.map((c) => c.name));
-  const already = new Set(
-    ((existing ?? []) as { title: string; document_versions?: { note: string | null }[] }[])
-      .filter((d) => (d.document_versions ?? []).some((v) => v.note === note))
-      .map((d) => d.title)
-  );
+  type ExistingDoc = { id: string; title: string; document_versions?: { id: string; note: string | null; version_number: number; file_type?: string | null }[] };
+  const fromThisEmail = ((existing ?? []) as ExistingDoc[]).filter((d) => (d.document_versions ?? []).some((v) => v.note === note));
+  const already = new Set(fromThisEmail.map((d) => d.title));
+  for (const d of fromThisEmail) {
+    const latest = [...(d.document_versions ?? [])].sort((a, b) => b.version_number - a.version_number)[0];
+    if (latest) docs.push({ documentId: d.id, versionId: latest.id, name: d.title, ...(latest.file_type ? { fileType: latest.file_type } : {}) });
+  }
 
   // A few at a time (each is downloaded from the mailbox and stored), in their own order.
   const results: ({ added: string } | { skipped: { name: string; why: string } } | null)[] = new Array(chosen.length).fill(null);
@@ -319,7 +324,9 @@ async function copyAttachments(o: {
       const path = newStoragePath(o.orgId, o.matterId, type);
       const up = await db().storage.from(DOCUMENTS_BUCKET).upload(path, file.bytes, { contentType: FILE_TYPES[type].mime, upsert: false });
       if (up.error) throw up.error;
-      await createDocumentFromUpload({ orgId: o.orgId, matterId: o.matterId, userId: o.userId, userEmail: o.userEmail, title: name, path, note });
+      const doc = await createDocumentFromUpload({ orgId: o.orgId, matterId: o.matterId, userId: o.userId, userEmail: o.userEmail, title: name, path, note });
+      const v = doc.versions[0];
+      if (v) docs.push({ documentId: doc.id, versionId: v.id, name: doc.title, fileType: type });
       return { added: name };
     } catch (e) {
       console.error("Copying an email attachment to Documents failed:", e);
@@ -340,7 +347,7 @@ async function copyAttachments(o: {
     if ("added" in r) added.push(r.added);
     else skipped.push(r.skipped);
   }
-  return { added, skipped };
+  return { added, skipped, docs };
 }
 
 // The note on a document copied from an email; also how the matter's email list finds them.
