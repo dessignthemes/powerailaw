@@ -46,6 +46,8 @@ export type Comm = {
   taskId: string | null;
   recipients: { id: string; name: string }[];
   createdBy: { id: string; name: string } | null;
+  // The call back's task: who calls back, how urgent, and by when.
+  callback: { assignee: string | null; priority: string; dueDate: string | null; dueTime: string | null } | null;
 };
 
 type Row = {
@@ -57,10 +59,13 @@ type Row = {
 async function describe(orgId: string, rows: Row[]): Promise<Comm[]> {
   const matterIds = [...new Set(rows.map((r) => r.matter_id).filter(Boolean))] as string[];
   const people = [...new Set(rows.flatMap((r) => [r.created_by, ...(r.recipients ?? [])]).filter(Boolean))] as string[];
-  const [{ data: ms }, { data: ps }] = await Promise.all([
+  const taskIds = [...new Set(rows.map((r) => r.task_id).filter(Boolean))] as string[];
+  const [{ data: ms }, { data: ps }, { data: ts }] = await Promise.all([
     matterIds.length ? db().from("matters").select("id, title, matter_number").eq("org_id", orgId).in("id", matterIds) : Promise.resolve({ data: [] }),
     people.length ? db().from("profiles").select("id, full_name, email").in("id", people) : Promise.resolve({ data: [] }),
+    taskIds.length ? db().from("tasks").select("*").eq("org_id", orgId).in("id", taskIds) : Promise.resolve({ data: [] }),
   ]);
+  const tasks = new Map(((ts ?? []) as { id: string; assignee: string | null; priority: string | null; due_date: string | null; due_time?: string | null }[]).map((t) => [t.id, t]));
   const matters = new Map(((ms ?? []) as { id: string; title: string; matter_number: string | null }[]).map((m) => [m.id, m]));
   const names = new Map(((ps ?? []) as { id: string; full_name: string | null; email: string }[]).map((p) => [p.id, p.full_name || p.email]));
   return rows.map((r) => {
@@ -72,6 +77,10 @@ async function describe(orgId: string, rows: Row[]): Promise<Comm[]> {
       callbackDoneAt: r.callback_done_at, taskId: r.task_id,
       recipients: (r.recipients ?? []).map((id) => ({ id, name: names.get(id) ?? "Colleague" })),
       createdBy: r.created_by ? { id: r.created_by, name: names.get(r.created_by) ?? "Someone" } : null,
+      callback: (() => {
+        const t = r.task_id ? tasks.get(r.task_id) : null;
+        return t ? { assignee: t.assignee, priority: t.priority ?? "Medium", dueDate: t.due_date, dueTime: t.due_time ?? null } : null;
+      })(),
     };
   });
 }
@@ -94,7 +103,7 @@ async function matterInOrg(orgId: string, matterId: unknown) {
 export async function logCall(
   orgId: string,
   userId: string,
-  b: { direction?: unknown; contactName?: unknown; contactPhone?: unknown; clientId?: unknown; matterId?: unknown; subject?: unknown; body?: unknown; occurredAt?: unknown; durationMin?: unknown; callback?: { needed?: unknown; assignee?: unknown; dueDate?: unknown; priority?: unknown } }
+  b: { direction?: unknown; contactName?: unknown; contactPhone?: unknown; clientId?: unknown; matterId?: unknown; subject?: unknown; body?: unknown; occurredAt?: unknown; durationMin?: unknown; callback?: { needed?: unknown; assignee?: unknown; dueDate?: unknown; dueTime?: unknown; priority?: unknown } }
 ) {
   const contactName = clip(b.contactName, 200);
   if (!contactName && !clip(b.contactPhone, 60)) throw new CommError("Add who called (a name or a phone number).");
@@ -119,6 +128,7 @@ export async function logCall(
     const phone = clip(b.contactPhone, 60);
     const priority: TaskPriority = b.callback?.priority === "High" || b.callback?.priority === "Low" ? (b.callback.priority as TaskPriority) : "Medium";
     const due = typeof b.callback?.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.callback.dueDate) ? b.callback.dueDate : new Date().toISOString().slice(0, 10);
+    const dueTime = typeof b.callback?.dueTime === "string" && /^[0-2]\d:[0-5]\d$/.test(b.callback.dueTime) ? b.callback.dueTime : null;
     const notes = clip(b.body, 2000);
     const task: BoardTask = {
       id: crypto.randomUUID(),
@@ -130,6 +140,7 @@ export async function logCall(
       priority,
       assignee: typeof b.callback?.assignee === "string" && b.callback.assignee.includes("@") ? b.callback.assignee.slice(0, 320) : null,
       dueDate: due,
+      ...(dueTime ? { dueTime } : {}),
       matterId: matter?.id ?? null,
     };
     const created = await createTaskRow(task, userId);
@@ -139,12 +150,23 @@ export async function logCall(
   return (await describe(orgId, [row]))[0];
 }
 
-// Called back: the call log is ticked off and its task is done.
-export async function markCalledBack(orgId: string, id: string, done: boolean) {
-  const r = check(await db().from("communications").select("id, task_id").eq("org_id", orgId).eq("id", id).maybeSingle()) as { id: string; task_id: string | null } | null;
+// Called back: the call log is ticked off and its task is done. On a matter, the
+// returned call is also written in the matter's Notes (who called whom, when, about what).
+export async function markCalledBack(orgId: string, id: string, done: boolean, userId?: string | null) {
+  const r = check(await db().from("communications").select("*").eq("org_id", orgId).eq("id", id).maybeSingle()) as Row | null;
   if (!r) throw new CommError("That call wasn't found.", 404);
-  check(await db().from("communications").update({ callback_done_at: done ? new Date().toISOString() : null }).eq("id", id));
+  const now = new Date();
+  check(await db().from("communications").update({ callback_done_at: done ? now.toISOString() : null }).eq("id", id));
   if (r.task_id) await db().from("tasks").update({ status: done ? "done" : "todo" }).eq("org_id", orgId).eq("id", r.task_id);
+  if (done && !r.callback_done_at && r.matter_id && userId) {
+    const { data: me } = await db().from("profiles").select("full_name, email").eq("id", userId).maybeSingle();
+    const by = (me as { full_name?: string | null; email?: string } | null)?.full_name || (me as { email?: string } | null)?.email || "Someone";
+    const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const who = [r.contact_name, r.contact_phone].filter(Boolean).join(", ");
+    const body = [`Returned call: ${by} called back ${who || "the caller"} on ${when(now.toISOString())}.`, `Original call: ${when(r.occurred_at)}.`, r.body ? `Message: ${r.body}` : ""].filter(Boolean).join("\n");
+    const { addNote } = await import("@/lib/data/matterNotes");
+    await addNote(orgId, userId, r.matter_id, body).catch((e) => console.error("Returned call note failed:", (e as Error).message));
+  }
 }
 
 export async function deleteComm(orgId: string, id: string) {
