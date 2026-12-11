@@ -114,6 +114,16 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
       cancelled = true;
     };
   }, [signTick]);
+  // Coming back to the page (e.g. after the client signed): show the latest status.
+  useEffect(() => {
+    const again = () => document.visibilityState === "visible" && setSignTick((n) => n + 1);
+    document.addEventListener("visibilitychange", again);
+    const t = setInterval(again, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      clearInterval(t);
+    };
+  }, []);
   const reqsFor = (docId: string) => signReqs.filter((r) => r.documentId === docId);
   function signerFor(d: Doc) {
     const m = matters.find((x) => x.id === d.matterId);
@@ -719,7 +729,7 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
                           const r = reqsFor(d.id).find((x) => x.status !== "cancelled");
                           if (!r) return null;
                           const cls = r.status === "signed" ? "bg-[#CAF0D9]" : r.status === "declined" ? "bg-[#F9B2B3]" : "bg-[#F9E1C0]";
-                          const label = r.status === "sent" ? "Awaiting signature" : r.status === "viewed" ? "Viewed by signer" : STATUS_LABEL[r.status];
+                          const label = STATUS_LABEL[r.status];
                           return <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-medium flex-shrink-0 ${cls}`}><FileSignature size={11} /> {label}</span>;
                         })()}
                       </div>
@@ -990,6 +1000,7 @@ export default function DocumentsLibrary({ matterId: fixedMatterId, openAdd = fa
           documentId={signing.doc.id}
           versionId={signing.version.id}
           title={signing.doc.title}
+          matterId={signing.doc.matterId}
           defaultSigner={signerFor(signing.doc)}
           onClose={() => {
             setSigning(null);
