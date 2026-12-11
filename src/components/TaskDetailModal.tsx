@@ -370,6 +370,11 @@ export default function TaskDetailModal({
                   {accepting ? "Accepting…" : "Accept task"}
                 </button>
               )}
+              {!offeredToMe && meEmail && (
+                <span className="w-full text-[12.5px]">
+                  You&apos;re signed in as {nameOf(meEmail)} ({meEmail}), so the Accept button only shows for the people it&apos;s offered to. On a shared computer, sign out and back in as yourself.
+                </span>
+              )}
             </div>
           )}
           {offerNote && <div className="mb-3 rounded-xl bg-[#EEF3FB] px-4 py-2 text-[13px]">{offerNote}</div>}
@@ -380,6 +385,15 @@ export default function TaskDetailModal({
               <div className="text-[12px] font-semibold text-[#1F3A93] mb-1">
                 Instructions{task.assignedBy ? ` from ${nameOf(task.assignedBy)}` : ""}
               </div>
+              {/* Only the person who gave the instructions changes them; everyone else answers in Comments. */}
+              {task.assignedBy && meEmail && task.assignedBy.toLowerCase() !== meEmail.toLowerCase() ? (
+                <>
+                  <div className="text-[14px] whitespace-pre-wrap">{instructions || <span className="text-muted">No instructions.</span>}</div>
+                  <div className="text-[12px] text-muted mt-1.5">
+                    To answer {nameOf(task.assignedBy)}, add a comment in the Comments tab below (it shows your name).
+                  </div>
+                </>
+              ) : (
               <textarea
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value.slice(0, 5000))}
@@ -388,6 +402,7 @@ export default function TaskDetailModal({
                 placeholder="What exactly should be done?"
                 className="w-full bg-transparent outline-none resize-y text-[14px]"
               />
+              )}
             </div>
           )}
 
