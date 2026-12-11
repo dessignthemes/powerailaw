@@ -19,13 +19,13 @@ export async function GET() {
   }
 }
 
-// POST { documentId, versionId?, signerName, signerEmail, message, fields, expiresInDays }
+// POST { documentId, versionId?, signerName, signerEmail, message, fields, expiresInDays, notifyEmails? }
 export async function POST(request: Request) {
   try {
     const b = await request.json();
-    const { request: req, token } = await createRequest(b);
+    const { request: req, token, notifySaved } = await createRequest(b);
     const origin = new URL(request.url).origin;
-    return NextResponse.json({ request: req, link: `${origin}/sign/${token}` }, { status: 201 });
+    return NextResponse.json({ request: req, link: `${origin}/sign/${token}`, notifySaved }, { status: 201 });
   } catch (error) {
     return fail("POST /api/esign", error);
   }

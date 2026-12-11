@@ -18,10 +18,15 @@ const TOOLS: { type: FieldType; icon: typeof PenLine }[] = [
 const input = "w-full border border-line rounded-lg px-3 py-2 text-[14px] bg-white outline-none focus:border-ink placeholder:text-muted/70";
 const PAGE_W = 720;
 
+type Person = { name: string; email: string; role: string };
+// The signing parties first (clients, buyers, sellers), then everyone else on the matter.
+const PARTY = /client|buyer|seller|borrower|owner|trustee|executor|signer/i;
+
 export default function SendForSignature({
   documentId,
   versionId,
   title,
+  matterId,
   defaultSigner,
   onClose,
   onSent,
@@ -29,6 +34,7 @@ export default function SendForSignature({
   documentId: string;
   versionId: string;
   title: string;
+  matterId?: string | null;
   defaultSigner: { name: string; email: string };
   onClose: () => void;
   onSent: () => void;
@@ -45,6 +51,30 @@ export default function SendForSignature({
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // The matter's people (to pick the signer) and the firm's staff (to tell when it's signed).
+  const [people, setPeople] = useState<Person[]>([]);
+  const [staff, setStaff] = useState<Person[]>([]);
+  const [notify, setNotify] = useState<string[]>([]);
+  const [notifyNote, setNotifyNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!matterId) return;
+    let live = true;
+    fetch(`/api/matters/${matterId}/recipients`)
+      .then((r) => (r.ok ? r.json() : { matter: [], staff: [] }))
+      .then((d: { matter?: Person[]; staff?: Person[] }) => {
+        if (!live) return;
+        const list = [...(d.matter ?? [])].sort((a, b) => Number(PARTY.test(b.role)) - Number(PARTY.test(a.role)));
+        setPeople(list);
+        setStaff(d.staff ?? []);
+        // A name with no email yet: fill the email from the matter.
+        setEmail((e) => e || list.find((p) => p.name.trim().toLowerCase() === defaultSigner.name.trim().toLowerCase())?.email || e);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [matterId, defaultSigner.name]);
+  const chosen = people.find((p) => p.email === email.trim().toLowerCase());
 
   useEffect(() => {
     let cancelled = false;
@@ -99,11 +129,12 @@ export default function SendForSignature({
       const res = await fetch("/api/esign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentId, versionId, signerName: name, signerEmail: email, message, fields, expiresInDays: days }),
+        body: JSON.stringify({ documentId, versionId, signerName: name, signerEmail: email, message, fields, expiresInDays: days, notifyEmails: notify }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d?.error ?? "The request couldn't be sent.");
       setLink(d.link);
+      if (d.notifySaved === false) setNotifyNote("The staff you ticked won't be emailed yet: run supabase/migrations/0091_signature_notify.sql in Supabase. You'll still be told.");
       onSent();
     } catch (e) {
       setError((e as Error).message);
@@ -145,6 +176,10 @@ export default function SendForSignature({
                 <button onClick={onClose} className="bg-chip hover:bg-btn px-4 py-2 rounded-full text-[13.5px] font-medium">Done</button>
               </div>
               <p className="text-[12px] text-muted mt-4">“Email it” opens a ready-made email in your own mail app, so it comes from your address.</p>
+              <p className="text-[12px] text-muted mt-2">
+                When it&apos;s signed (or declined), you{notify.length ? ` and ${notify.length === 1 ? staff.find((p) => p.email === notify[0])?.name ?? notify[0] : `${notify.length} others`}` : ""} get an email. The Documents list shows Sent for signature, then Viewed, not signed, then Signed.
+              </p>
+              {notifyNote && <p className="text-[12px] text-[#8A4B14] mt-2">{notifyNote}</p>}
             </div>
           </div>
         ) : (
@@ -198,6 +233,29 @@ export default function SendForSignature({
 
             <aside className="border-l border-line bg-white p-5 overflow-y-auto">
               <div className="text-[13px] font-semibold uppercase tracking-wide text-muted mb-3">Signer</div>
+              {people.length > 0 && (
+                <label className="grid gap-1 mb-3">
+                  <span className="text-[13px] text-muted">Pick from this matter</span>
+                  <select
+                    value={chosen?.email ?? ""}
+                    onChange={(e) => {
+                      const p = people.find((x) => x.email === e.target.value);
+                      if (p) {
+                        setName(p.name);
+                        setEmail(p.email);
+                      }
+                    }}
+                    className={input}
+                  >
+                    <option value="">{chosen ? "" : "Choose a person…"}</option>
+                    {people.map((p) => (
+                      <option key={p.email} value={p.email}>
+                        {p.name} ({p.role}) · {p.email}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="grid gap-1 mb-3"><span className="text-[13px] text-muted">Full name</span><input value={name} onChange={(e) => setName(e.target.value)} className={input} /></label>
               <label className="grid gap-1 mb-3"><span className="text-[13px] text-muted">Email</span><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={input} /></label>
               <label className="grid gap-1 mb-3"><span className="text-[13px] text-muted">Message</span><textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} className={`${input} resize-none`} /></label>
@@ -207,6 +265,25 @@ export default function SendForSignature({
                   {[7, 14, 30, 60, 90].map((d) => <option key={d} value={d}>{d} days</option>)}
                 </select>
               </label>
+              {staff.length > 0 && (
+                <div className="mb-5">
+                  <div className="text-[13px] text-muted mb-1">Also email when signed</div>
+                  <div className="grid gap-1 max-h-[140px] overflow-y-auto border border-line rounded-lg px-3 py-2">
+                    {staff.map((p) => (
+                      <label key={p.email} className="flex items-center gap-2 text-[13px] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={notify.includes(p.email)}
+                          onChange={(e) => setNotify((l) => (e.target.checked ? [...l, p.email] : l.filter((x) => x !== p.email)))}
+                          className="accent-black"
+                        />
+                        <span className="truncate">{p.name}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="text-[11.5px] text-muted mt-1">You&apos;re always emailed; tick anyone else who should know.</div>
+                </div>
+              )}
 
               <div className="text-[13px] font-semibold uppercase tracking-wide text-muted mb-2">Fields ({fields.length})</div>
               {fields.length === 0 ? (

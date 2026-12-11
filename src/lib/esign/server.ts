@@ -26,14 +26,19 @@ type Row = {
   id: string; org_id: string; document_id: string; version_id: string; matter_id: string; created_by: string | null; created_by_email: string | null;
   signer_name: string; signer_email: string; message: string; status: SignRequest["status"]; fields: SignField[]; field_values: Record<string, unknown>;
   decline_reason: string | null; signed_version_id: string | null; original_sha256: string | null; viewed_at: string | null; signed_at: string | null;
-  expires_at: string; created_at: string;
+  expires_at: string; created_at: string; notify_emails?: string[] | null;
 };
 
 const toRequest = (r: Row): SignRequest => ({
   id: r.id, documentId: r.document_id, versionId: r.version_id, signerName: r.signer_name, signerEmail: r.signer_email, message: r.message,
   status: r.status, expiresAt: r.expires_at, viewedAt: r.viewed_at, signedAt: r.signed_at, declineReason: r.decline_reason,
   signedVersionId: r.signed_version_id, createdAt: r.created_at, createdByEmail: r.created_by_email,
+  notifyEmails: r.notify_emails ?? [],
 });
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const cleanEmails = (v: unknown) =>
+  [...new Set((Array.isArray(v) ? v : []).map((x) => String(x ?? "").trim().toLowerCase()).filter((x) => EMAIL.test(x) && x.length <= 320))].slice(0, 20);
 
 const TYPES: FieldType[] = ["signature", "initials", "date", "name", "text", "checkbox"];
 function cleanFields(raw: unknown): SignField[] {
@@ -58,9 +63,9 @@ async function versionBytes(storagePath: string) {
   return new Uint8Array(await data.arrayBuffer());
 }
 
-// ── Firm side ──────────────────────────────────────────────────────────────
+// ── Firm side ──────────────────────────────────────────────────────────────────────────
 
-export async function createRequest(input: { documentId: string; versionId?: string; signerName: string; signerEmail: string; message?: string; fields: unknown; expiresInDays?: number }) {
+export async function createRequest(input: { documentId: string; versionId?: string; signerName: string; signerEmail: string; message?: string; fields: unknown; expiresInDays?: number; notifyEmails?: unknown }) {
   const ctx = await requireDocumentAccess(input.documentId);
   const s = createAdminClient();
   const name = input.signerName?.trim().slice(0, 200);
@@ -79,20 +84,24 @@ export async function createRequest(input: { documentId: string; versionId?: str
 
   const token = randomBytes(32).toString("base64url");
   const days = Math.max(1, Math.min(90, Math.floor(input.expiresInDays ?? 30)));
-  const { data, error } = await s
-    .from("signature_requests")
-    .insert({
-      org_id: ctx.orgId, document_id: input.documentId, version_id: v.id, matter_id: ctx.document.matter_id, created_by: ctx.user.id, created_by_email: ctx.user.email,
-      signer_name: name, signer_email: email, message: (input.message ?? "").slice(0, 2000), token_hash: sha256(token), fields,
-      original_sha256: sha256(original), expires_at: new Date(Date.now() + days * 86_400_000).toISOString(),
-    })
-    .select("*")
-    .single();
+  const row: Record<string, unknown> = {
+    org_id: ctx.orgId, document_id: input.documentId, version_id: v.id, matter_id: ctx.document.matter_id, created_by: ctx.user.id, created_by_email: ctx.user.email,
+    signer_name: name, signer_email: email, message: (input.message ?? "").slice(0, 2000), token_hash: sha256(token), fields,
+    original_sha256: sha256(original), expires_at: new Date(Date.now() + days * 86_400_000).toISOString(),
+  };
+  const notify = cleanEmails(input.notifyEmails);
+  let { data, error } = await s.from("signature_requests").insert(notify.length ? { ...row, notify_emails: notify } : row).select("*").single();
+  // 0091 not run yet: send it anyway (only the sender is told when it's signed).
+  let notifySaved = true;
+  if (error && /notify_emails/.test(error.message ?? "")) {
+    notifySaved = false;
+    ({ data, error } = await s.from("signature_requests").insert(row).select("*").single());
+  }
   if (error) {
     if (missing(error)) throw setup();
     throw error;
   }
-  return { request: toRequest(data as Row), token };
+  return { request: toRequest(data as Row), token, notifySaved: notifySaved || !notify.length };
 }
 
 export async function listRequests() {
@@ -272,13 +281,39 @@ export async function submitSignature(token: string, body: { values?: Record<str
     status: "signed", signed_at: now.toISOString(), signed_version_id: doc.versions[0]?.id ?? null, field_values: keep,
     signer_ip: meta.ip.slice(0, 100), signer_user_agent: meta.userAgent.slice(0, 500), updated_at: now.toISOString(),
   }).eq("id", r.id);
+  await tellStaff(r, "signed").catch((e) => console.error("Signed notification failed:", e));
   return { ok: true };
+}
+
+// Emails the sender and the staff they picked when the document is signed or declined.
+async function tellStaff(r: Row, what: "signed" | "declined", reason = "") {
+  const to = cleanEmails([r.created_by_email, ...(r.notify_emails ?? [])]);
+  if (!to.length) return;
+  const { sendEmail, APP_URL } = await import("@/lib/email/send");
+  const s = createAdminClient();
+  const [{ data: doc }, { data: m }] = await Promise.all([
+    s.from("documents").select("title").eq("id", r.document_id).maybeSingle(),
+    s.from("matters").select("*").eq("id", r.matter_id).maybeSingle(),
+  ]);
+  const title = (doc?.title as string | undefined) ?? "Document";
+  const mt = m as { title?: string; matter_number?: string | null } | null;
+  const matter = [mt?.title, mt?.matter_number].filter(Boolean).join(" · ");
+  const link = `${APP_URL}/dashboard/matters/${r.matter_id}`;
+  const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+  const head = what === "signed" ? `${r.signer_name} signed "${title}"` : `${r.signer_name} declined to sign "${title}"`;
+  const extra = what === "signed" ? "The signed copy is saved as a new version of the document in the matter's Documents." : reason ? `Their reason: ${reason}` : "They didn't give a reason.";
+  const text = `${head}${matter ? ` (${matter})` : ""}.\n\n${extra}\n\nOpen the matter: ${link}\n`;
+  const html = `<p><b>${esc(head)}</b>${matter ? ` (${esc(matter)})` : ""}.</p><p>${esc(extra)}</p><p><a href="${link}">Open the matter</a></p>`;
+  await Promise.allSettled(
+    to.map((email) => sendEmail({ orgId: r.org_id, to: email, subject: what === "signed" ? `Signed: ${title}` : `Declined: ${title}`, html, text, kind: `esign_${what}`, via: [r.created_by] }))
+  );
 }
 
 export async function declineSignature(token: string, reason: string) {
   const r = await byToken(token);
   if (r.status !== "sent" && r.status !== "viewed") throw new SignError(409, "This request is no longer active.");
   await createAdminClient().from("signature_requests").update({ status: "declined", decline_reason: reason.slice(0, 1000), updated_at: new Date().toISOString() }).eq("id", r.id);
+  await tellStaff(r, "declined", reason.slice(0, 1000)).catch((e) => console.error("Declined notification failed:", e));
   return { ok: true };
 }
 

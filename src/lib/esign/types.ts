@@ -41,11 +41,12 @@ export type SignRequest = {
   signedVersionId: string | null;
   createdAt: string;
   createdByEmail: string | null;
+  notifyEmails: string[]; // staff told when it's signed or declined (besides the sender)
 };
 
 export const STATUS_LABEL: Record<SignStatus, string> = {
-  sent: "Sent",
-  viewed: "Viewed",
+  sent: "Sent for signature",
+  viewed: "Viewed, not signed",
   signed: "Signed",
   declined: "Declined",
   cancelled: "Cancelled",
