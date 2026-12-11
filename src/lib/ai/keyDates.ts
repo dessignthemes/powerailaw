@@ -6,7 +6,7 @@ import { getProvider, aiConfig, dailyLimitMessage } from "@/lib/ai/provider";
 import type { ContentBlock } from "@/lib/ai/provider/types";
 import { getMatterContext, ensureVersionIndexed, usageToday, type AiCtx } from "@/lib/ai/store";
 import { firmTimezone, todayIn } from "@/lib/ai/workspaceTools";
-import { cleanChecklist, dueDateOf, setMortgageNa, applyTemplate, nextStep, stageColumn, type StageColumn } from "@/lib/checklist";
+import { cleanChecklist, dueDateOf, setMortgageNa, applyTemplate, nextStep, stageColumn, EXAMPLE_TEMPLATES, type StageColumn, type TaskTemplate } from "@/lib/checklist";
 import { DOCUMENTS_BUCKET, newStoragePath, createDocumentFromUpload, addVersionFromUpload, AccessError } from "@/lib/data/documents";
 import { templatesAllowed } from "@/lib/clients/templates";
 import { buildContingencyLetter, letterValues, type LetterClient } from "@/lib/matters/contingencyLetter";
@@ -504,7 +504,9 @@ export async function maybeCreateLetter(ctx: AiCtx, m: MatterRow, state: KeyDate
 export async function maybeCreateWorkflow(ctx: AiCtx, m: MatterRow, state: KeyDatesState, force = false): Promise<KeyDatesState> {
   const ar = state.dates.attorneyReviewCompleted?.date;
   if (!force && (state.workflow?.v === 2 || !isYmd(ar) || !isRealEstate({ category: m.category, matterCode: m.matter_code }))) return state;
-  const code = (m.matter_code ?? "").toUpperCase();
+  // The matter type's code (REP, RES…); older matters may only have it in the number.
+  const { codeFromNumber } = await import("@/lib/matters/numbering");
+  const code = (m.matter_code || codeFromNumber(m.matter_number ?? "") || "").toUpperCase();
   // Already has a workflow card (made by hand from the Tasks tab, say)? Just remember it.
   const { data: existing } = await db().from("tasks").select("id, checklist").eq("org_id", ctx.orgId).eq("matter_id", m.id);
   const has = ((existing ?? []) as { id: string; checklist: unknown }[]).find((t) => (cleanChecklist(t.checklist)?.sections.length ?? 0) > 0);
@@ -550,8 +552,7 @@ export async function maybeCreateWorkflow(ctx: AiCtx, m: MatterRow, state: KeyDa
   }
   const { listTemplates } = await import("@/lib/data/taskTemplates");
   const templates = await listTemplates();
-  const fits = templates.filter((t) => code && (t.matterCodes ?? []).includes(code));
-  const template = fits.find((t) => !t.example) ?? fits[0];
+  const template = pickWorkflowTemplate(templates, code, m.category);
   if (!template) return state;
   // The matter type's board (REP, RES…) and its columns.
   const { data: boards } = await db().from("task_boards").select("id, name").eq("org_id", ctx.orgId);
@@ -605,6 +606,20 @@ export async function maybeCreateWorkflow(ctx: AiCtx, m: MatterRow, state: KeyDa
   const next = { ...state, workflow: { taskId: task.id, createdAt: now, v: 2 } };
   await saveState(ctx, m.id, next);
   return next;
+}
+
+// The firm's workflow template for the matter type: one tagged with its code first
+// (the firm's own before the built-in example). If none is tagged (a firm copy of
+// the example saved without its code, say), the firm's copy of the example with
+// that code, then the built-in example itself, then one named after the category
+// ("Real Estate Purchase" → "Real Estate Purchase Workflow").
+function pickWorkflowTemplate(templates: TaskTemplate[], code: string, category: string | null | undefined): TaskTemplate | undefined {
+  const tagged = code ? templates.filter((t) => (t.matterCodes ?? []).map((c) => c.toUpperCase()).includes(code)) : [];
+  if (tagged.length) return tagged.find((t) => !t.example) ?? tagged[0];
+  const example = code ? EXAMPLE_TEMPLATES.find((e) => (e.matterCodes ?? []).includes(code)) : undefined;
+  if (example) return templates.find((t) => t.name.trim().toLowerCase() === example.name.toLowerCase()) ?? example;
+  const cat = (category ?? "").trim().toLowerCase();
+  return cat ? templates.find((t) => !t.example && t.name.trim().toLowerCase().startsWith(cat)) : undefined;
 }
 
 async function createLetterIfDue(ctx: AiCtx, m: MatterRow, state: KeyDatesState, force = false): Promise<KeyDatesState> {
