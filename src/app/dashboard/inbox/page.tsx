@@ -16,7 +16,6 @@ import {
   ExternalLink,
   Inbox as InboxIcon,
   X,
-  Briefcase,
   PanelLeftOpen,
   Flag,
   Mail as MailIcon,
@@ -40,274 +39,17 @@ import { emailDocument, withDarkMode, DARK_FRAME_FILTER } from "@/lib/mail/email
 import { useIsDark } from "@/components/ThemeToggle";
 import { AutoHeightFrame, ThreadView } from "@/components/mail/ThreadView";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
+import { FileToMatter, BulkFilePicker } from "@/components/mail/FileToMatter";
+import { readPref, writePref, favKey, rememberOpened, forgetOpened, withOpened, cachedFolders, cacheFolders, getJson, when, sizeLabel } from "@/lib/mail/inboxHelpers";
 
 // Folder panel preferences live in this browser (they're just layout choices).
 const PANEL_KEY = "lawpower.inbox.foldersHidden";
-const favKey = (p: MailProvider) => `lawpower.inbox.favorites.${p}`;
-function readPref(key: string): string | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function writePref(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // private mode etc.: preference just won't persist
-  }
-}
-
-// Emails opened here are remembered in this browser too, so they stay read
-// straight away (the server also records them once migration 0016 has run).
-const openedKey = (p: MailProvider) => `lawpower.inbox.opened.${p}`;
-function openedIds(p: MailProvider): Set<string> {
-  try {
-    return new Set(JSON.parse(readPref(openedKey(p)) ?? "[]") as string[]);
-  } catch {
-    return new Set();
-  }
-}
-function rememberOpened(p: MailProvider, id: string) {
-  const ids = [...openedIds(p)].filter((x) => x !== id);
-  ids.push(id);
-  writePref(openedKey(p), JSON.stringify(ids.slice(-1500)));
-}
-// "Mark as unread": this browser forgets it was opened too.
-function forgetOpened(p: MailProvider, id: string) {
-  writePref(openedKey(p), JSON.stringify([...openedIds(p)].filter((x) => x !== id)));
-}
-// syncs: the mailbox keeps read / unread itself (Outlook / Gmail is the source of truth).
-function withOpened(p: MailProvider, list: MailSummary[], syncs = false) {
-  if (syncs) return list;
-  const opened = openedIds(p);
-  return opened.size ? list.map((m) => (m.unread && opened.has(m.id) ? { ...m, unread: false } : m)) : list;
-}
-
-// The last folder list is kept for this browser session, so it shows at once
-// when you come back and stays visible if Outlook or Gmail is slow to answer.
-const foldersKey = (p: MailProvider) => `lawpower.inbox.folders.${p}`;
-function cachedFolders(p: MailProvider | null): MailFolder[] {
-  if (!p || typeof window === "undefined") return [];
-  try {
-    return JSON.parse(window.sessionStorage.getItem(foldersKey(p)) ?? "[]") as MailFolder[];
-  } catch {
-    return [];
-  }
-}
-function cacheFolders(p: MailProvider, folders: MailFolder[]) {
-  try {
-    window.sessionStorage.setItem(foldersKey(p), JSON.stringify(folders));
-  } catch {
-    // storage full or blocked: the list just loads fresh next time
-  }
-}
 
 type Conn = { provider: MailProvider; email: string | null; status: "ok" | "reconnect" | "missing_scope"; autoRefresh: boolean; syncsRead?: boolean; canSend?: boolean };
 type Problem = { message: string; code?: string };
 
 const providerLabel: Record<MailProvider, string> = { google: "Gmail", microsoft: "Outlook" };
 const connectHref = (p: MailProvider) => `/connect?provider=${p}&next=/dashboard/inbox`;
-
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data?.error ?? "Something went wrong."), { code: data?.code });
-  return data as T;
-}
-
-function when(iso: string) {
-  const d = new Date(iso);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-function sizeLabel(n: number) {
-  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-// Files the open email on a matter (or takes it off). Saved emails show on the matter's Emails tab.
-function FileToMatter({
-  provider,
-  messageId,
-  current,
-  onChange,
-}: {
-  provider: MailProvider;
-  messageId: string;
-  current: { id: string; number: string | null; title: string } | null;
-  onChange: (m: { id: string; number: string | null; title: string } | null) => void;
-}) {
-  const { matters, refreshMatters } = useWorkspaceData();
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const list = matters
-    .filter((m) => !["Closed", "Not proceeding"].includes(m.status) || m.id === current?.id)
-    .filter((m) => !q.trim() || `${m.matterNumber ?? ""} ${m.title}`.toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => (b.matterSeq ?? 0) - (a.matterSeq ?? 0))
-    .slice(0, 50);
-
-  async function pick(matterId: string | null) {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/mail/messages/${encodeURIComponent(messageId)}/matter`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, matterId }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(d?.error ?? "Couldn't file the email. Please try again.");
-      const m = matterId ? matters.find((x) => x.id === matterId) : null;
-      onChange(m ? { id: m.id, number: m.matterNumber ?? null, title: m.title } : null);
-      setOpen(false);
-      const att = d?.matter?.attachments as { added: string[]; skipped: { name: string; why: string }[] } | undefined;
-      if (m && att) {
-        const parts: string[] = [];
-        if (att.added.length) parts.push(`${att.added.length} attachment${att.added.length === 1 ? "" : "s"} added to the matter's Documents`);
-        if (att.skipped.length) parts.push(`not added: ${att.skipped.map((x) => `${x.name} (${x.why})`).join("; ")}`);
-        setNotice(parts.length ? `Filed. ${parts.join(". ")}.` : "Filed. The attachments were already in the matter's Documents.");
-      } else setNotice(null);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="relative">
-      {current ? (
-        <span className="flex items-center gap-1 bg-[#E1E7F4] rounded-full pl-3 pr-1 py-0.5 text-[12.5px] font-medium">
-          <a href={`/dashboard/matters/${current.id}`} title={current.title} className="font-semibold hover:underline">
-            {current.number ?? current.title}
-          </a>
-          <button onClick={() => setOpen((o) => !o)} className="px-1.5 py-0.5 rounded-full hover:bg-[#E3E0DB] text-muted" title="Change matter">
-            Change
-          </button>
-          <button onClick={() => void pick(null)} disabled={busy} aria-label="Take off matter" className="w-5 h-5 rounded-full hover:bg-[#E3E0DB] flex items-center justify-center">
-            {busy ? <Loader2 size={11} className="animate-spin" /> : <X size={11} />}
-          </button>
-        </span>
-      ) : (
-        <button
-          onClick={() => {
-            if (!open) refreshMatters(); // include matters made since the page opened
-            setOpen((o) => !o);
-          }}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-chip border border-btn text-[12.5px] font-medium hover:bg-btn transition-colors"
-        >
-          <Briefcase size={12} /> File to matter
-        </button>
-      )}
-      {error && <div className="absolute left-0 top-full mt-1 text-[12px] text-[#B42318] whitespace-nowrap">{error}</div>}
-      {notice && !error && (
-        <div className="absolute left-0 top-full mt-1 z-30 w-[360px] bg-white border border-line rounded-xl px-3 py-2 text-[12.5px] flex gap-2">
-          <span className="flex-1">{notice}</span>
-          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="text-muted hover:text-ink flex-shrink-0">
-            <X size={12} />
-          </button>
-        </div>
-      )}
-      {open && (
-        <>
-          <ClickAway onClose={() => setOpen(false)} />
-          <div className={`absolute left-0 top-[calc(100%+12px)] z-50 ${menuPanel} w-[320px]`}>
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Matter number or name"
-              className="w-full bg-[#F3F2F0] border border-[#E9E7E4] rounded-lg px-3 py-2 text-[13px] outline-none mb-1 focus:border-[#D1CDC6]"
-            />
-            <div className="max-h-[300px] overflow-y-auto">
-              {list.length === 0 ? (
-                <div className="px-3 py-2.5 text-[13px] text-muted">No matching matters</div>
-              ) : (
-                list.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => void pick(m.id)}
-                    disabled={busy}
-                    className="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] hover:bg-[#F3F2F0] disabled:opacity-50"
-                  >
-                    {m.matterNumber && <span className="font-semibold flex-shrink-0">{m.matterNumber}</span>}
-                    <span className="truncate text-muted">{m.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-// "File to matter" for several picked emails at once.
-function BulkFilePicker({ busy, onPick }: { busy: boolean; onPick: (m: { id: string; number: string | null; title: string }) => void }) {
-  const { matters, refreshMatters } = useWorkspaceData();
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const list = matters
-    .filter((m) => !["Closed", "Not proceeding"].includes(m.status))
-    .filter((m) => !q.trim() || `${m.matterNumber ?? ""} ${m.title}`.toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => (b.matterSeq ?? 0) - (a.matterSeq ?? 0))
-    .slice(0, 50);
-  return (
-    <div className="relative">
-      <button
-        onClick={() => {
-          if (!open) refreshMatters();
-          setOpen((o) => !o);
-        }}
-        disabled={busy}
-        className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-btn text-[12.5px] font-medium hover:bg-btn transition-colors disabled:opacity-60"
-      >
-        {busy ? <Loader2 size={12} className="animate-spin" /> : <Briefcase size={12} />} File to matter
-      </button>
-      {open && (
-        <>
-          <ClickAway onClose={() => setOpen(false)} />
-          <div className={`absolute left-0 top-[calc(100%+8px)] z-50 ${menuPanel} w-[320px]`}>
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Matter number or name"
-              className="w-full bg-[#F3F2F0] border border-[#E9E7E4] rounded-lg px-3 py-2 text-[13px] outline-none mb-1 focus:border-[#D1CDC6]"
-            />
-            <div className="max-h-[300px] overflow-y-auto">
-              {list.length === 0 ? (
-                <div className="px-3 py-2.5 text-[13px] text-muted">No matching matters</div>
-              ) : (
-                list.map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => {
-                      setOpen(false);
-                      onPick({ id: m.id, number: m.matterNumber ?? null, title: m.title });
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[#F3F2F0] text-[13px]"
-                  >
-                    <span className="font-semibold">{m.matterNumber ?? ""}</span> <span className="text-muted">{m.title}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
 
 export default function InboxPage() {
   const { teamMembers, boards, addTask, matters } = useWorkspaceData();
@@ -401,6 +143,14 @@ export default function InboxPage() {
   const toggleThreaded = () =>
     setThreaded((v) => {
       writePref("lawpower.inbox.conversations", v ? "0" : "1");
+      return !v;
+    });
+  // Mark read when opened (like Outlook). Off by default: then only replying,
+  // forwarding or "Mark as read" marks it read. Each person chooses; remembered on this computer.
+  const [readOnOpen, setReadOnOpen] = useState<boolean>(() => readPref("lawpower.inbox.readOnOpen") === "1");
+  const toggleReadOnOpen = () =>
+    setReadOnOpen((v) => {
+      writePref("lawpower.inbox.readOnOpen", v ? "0" : "1");
       return !v;
     });
   const toggleUnread = () =>
@@ -702,8 +452,10 @@ export default function InboxPage() {
     setMsgLoading(true);
     getJson<{ message: MailMessage }>(`/api/mail/messages/${encodeURIComponent(m.id)}?provider=${provider}`)
       .then((d) => {
-        // Opening doesn't mark it read (only replying, forwarding or Mark as read does).
+        // Opening marks it read only with "Read when opened" on (otherwise replying,
+        // forwarding or Mark as read does).
         setMessage(d.message);
+        if (readOnOpen && m.unread) void markReadNow(m.id);
       })
       .catch((e: Error) => setMsgError(e.message))
       .finally(() => setMsgLoading(false));
@@ -1063,7 +815,7 @@ export default function InboxPage() {
           )}
           {/* List */}
           <div className={`w-full md:w-[380px] md:flex-shrink-0 border-r border-[#EBEAE7] overflow-y-auto ${selectedId ? "hidden md:block" : ""}`}>
-            <div className="sticky top-0 z-10 bg-[#F3F2F0]/95 backdrop-blur border-b border-[#EBEAE7] px-4 py-2 flex items-center justify-between">
+            <div className="sticky top-0 z-10 bg-[#F3F2F0]/95 backdrop-blur border-b border-[#EBEAE7] px-4 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <button
                 role="switch"
                 aria-checked={threaded}
@@ -1086,6 +838,18 @@ export default function InboxPage() {
                 <span className={`relative w-9 h-5 rounded-full transition-colors ${unreadOnly ? "bg-ink" : "bg-btn"}`}>
                   <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-[left] ${unreadOnly ? "left-[18px]" : "left-0.5"}`} />
                 </span>
+              </button>
+              <button
+                role="switch"
+                aria-checked={readOnOpen}
+                onClick={toggleReadOnOpen}
+                title="On: an email is marked read when you open it, like Outlook. Off: only replying, forwarding or Mark as read marks it read."
+                className="flex items-center gap-2 text-[13px] font-medium"
+              >
+                <span className={`relative w-9 h-5 rounded-full transition-colors ${readOnOpen ? "bg-ink" : "bg-btn"}`}>
+                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-[left] ${readOnOpen ? "left-[18px]" : "left-0.5"}`} />
+                </span>
+                Mark read when opened
               </button>
             </div>
             {moveNotice && (
