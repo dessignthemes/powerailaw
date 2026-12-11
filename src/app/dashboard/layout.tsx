@@ -2,6 +2,7 @@ import Sidebar from "@/components/Sidebar";
 import { IntegrationsModalProvider } from "@/context/IntegrationsModalContext";
 import { WorkspaceDataProvider } from "@/context/WorkspaceDataContext";
 import UpdateBanner from "@/components/UpdateBanner";
+import AccountCheck from "@/components/AccountCheck";
 import NotificationBell from "@/components/NotificationBell";
 import ThemeToggle from "@/components/ThemeToggle";
 import GlobalSearch from "@/components/GlobalSearch";
@@ -34,6 +35,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </main>
         </div>
         <UpdateBanner />
+        <AccountCheck />
         <BackgroundUploads />
       </IntegrationsModalProvider>
     </WorkspaceDataProvider>

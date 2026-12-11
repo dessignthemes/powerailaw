@@ -20,15 +20,17 @@ export async function emailAssignment(opts: {
   const { data: who } = await s.from("profiles").select("email, full_name").eq("id", opts.toUserId).maybeSingle();
   const to = (who as { email?: string } | null)?.email;
   if (!to) return;
+  // Who the link is for: opened in a browser signed in as someone else, LawPower says so.
+  const forWho = `for=${encodeURIComponent(to.toLowerCase())}`;
 
   let details = "";
   let link = `${APP_URL}/dashboard`;
   if (opts.kind === "matter_assigned") {
-    link = `${APP_URL}/dashboard/matters/${opts.refId}`;
+    link = `${APP_URL}/dashboard/matters/${opts.refId}?${forWho}`;
   } else {
     const { data: t } = await s.from("tasks").select("due_date, priority, board_id, description").eq("org_id", opts.orgId).eq("id", opts.refId).maybeSingle();
     const task = t as { due_date: string | null; priority: string | null; board_id: string | null; description: string | null } | null;
-    link = `${APP_URL}/dashboard/task-board?task=${opts.refId}${task?.board_id ? `&board=${task.board_id}` : ""}`;
+    link = `${APP_URL}/dashboard/task-board?task=${opts.refId}${task?.board_id ? `&board=${task.board_id}` : ""}&${forWho}`;
     const parts: string[] = [];
     if (task?.due_date) parts.push(`<b>Due:</b> ${h(new Date(`${task.due_date}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }))}`);
     if (task?.priority) parts.push(`<b>Priority:</b> ${h(task.priority)}`);
