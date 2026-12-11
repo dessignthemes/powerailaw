@@ -272,6 +272,16 @@ export async function updateTaskRow(id: string, incoming: BoardTask & { checklis
     supabase.from("tasks").update(fields).eq("id", id).eq("org_id", orgId).select("*").single();
   // Columns added by later migrations; if one isn't there yet, save without it.
   let fields: Record<string, unknown> = userId ? { ...base, updated_by: userId } : { ...base };
+  // The assigner's instructions are changed only by the assigner (others answer in Comments).
+  const assigner = ((before as { assigned_by?: string | null } | null)?.assigned_by ?? "").toLowerCase();
+  if (assigner && "instructions" in fields) {
+    const me = ((await getSessionUser())?.email ?? "").toLowerCase();
+    if (me && me !== assigner) {
+      const { instructions: _keep, ...others } = fields;
+      void _keep;
+      fields = others;
+    }
+  }
   let { data, error } = await run(fields);
   for (const col of ["updated_by", "column_id", "position", "checklist", "waiting_on", "offered_to", "instructions", "assigned_by", "is_private"]) {
     if (!error || !new RegExp(col).test(error.message ?? "") || !(col in fields)) continue;
@@ -344,16 +354,20 @@ export async function acceptTask(id: string, userId: string): Promise<BoardTask>
   const { data: me } = await db.from("profiles").select("email").eq("id", userId).maybeSingle();
   const email = ((me?.email as string | undefined) ?? "").toLowerCase();
   if (!email) throw new TaskAcceptError(400, "Your account has no email address.");
+  // Offered to this person? (Addresses compared without regard to capitals.)
+  const { data: before } = await db.from("tasks").select("offered_to").eq("id", id).eq("org_id", orgId).maybeSingle();
+  const offered = ((before as { offered_to?: string[] | null } | null)?.offered_to ?? []).some((e) => e.trim().toLowerCase() === email);
   // One step, so two people accepting at the same moment can't both get it.
-  const { data, error } = await db
-    .from("tasks")
-    .update({ assignee: email, offered_to: [], updated_by: userId, updated_at: new Date().toISOString() })
-    .eq("id", id)
-    .eq("org_id", orgId)
-    .is("assignee", null)
-    .contains("offered_to", [email])
-    .select("*")
-    .maybeSingle();
+  const { data, error } = offered
+    ? await db
+        .from("tasks")
+        .update({ assignee: email, offered_to: [], updated_by: userId, updated_at: new Date().toISOString() })
+        .eq("id", id)
+        .eq("org_id", orgId)
+        .is("assignee", null)
+        .select("*")
+        .maybeSingle()
+    : { data: null, error: null };
   if (error) throw error;
   if (!data) {
     const { data: t } = await db.from("tasks").select("assignee, offered_to").eq("id", id).eq("org_id", orgId).maybeSingle();

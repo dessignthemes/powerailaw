@@ -7,7 +7,8 @@ import { Check } from "lucide-react";
 // list opens (people on this matter first, then the firm's staff). Click a
 // person to add them (click again to take them off); the list stays open so
 // several can be picked, and closes on a click outside it, Escape or Tab.
-// Typing still works: addresses separated by commas.
+// Typing still works: addresses separated by commas. Typing two letters or more
+// also searches the firm's staff, clients, contacts and your Outlook contacts.
 
 export type Recipient = { name: string; email: string; role: string };
 
@@ -35,6 +36,25 @@ export default function RecipientField({
     return () => document.removeEventListener("mousedown", away);
   }, [open]);
 
+  // People found by typing (from Contacts and Outlook), for what's being typed now.
+  const [found, setFound] = useState<{ q: string; list: Recipient[] }>({ q: "", list: [] });
+  const typed = value.endsWith(",") || value.endsWith(", ") ? "" : (value.split(/[,;]/).pop() ?? "").trim().toLowerCase();
+  const searchFor = typed.length >= 2 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed) ? typed : "";
+  useEffect(() => {
+    if (!searchFor) return;
+    let live = true;
+    const t = setTimeout(() => {
+      fetch(`/api/mail/people?q=${encodeURIComponent(searchFor)}`)
+        .then((r) => (r.ok ? r.json() : { people: [] }))
+        .then((d: { people?: Recipient[] }) => live && setFound({ q: searchFor, list: d.people ?? [] }))
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [searchFor]);
+
   const chosen = parts(value).map((x) => (x.match(/<([^>]+)>/)?.[1] ?? x).toLowerCase());
   // What's being typed after the last comma narrows the list.
   const typing = value.endsWith(",") || value.endsWith(", ") ? "" : (value.split(/[,;]/).pop() ?? "").trim().toLowerCase();
@@ -54,12 +74,13 @@ export default function RecipientField({
     }
   }
 
-  const groups = people
-    ? ([
-        ["On this matter", people.matter.filter(fits)],
-        ["Firm staff", people.staff.filter(fits)],
-      ] as const).filter(([, l]) => l.length)
-    : [];
+  const listed = new Set([...(people?.matter ?? []), ...(people?.staff ?? [])].map((p) => p.email));
+  const more = searchFor && found.q === searchFor ? found.list.filter((p) => !listed.has(p.email)) : [];
+  const groups = ([
+    ["On this matter", (people?.matter ?? []).filter(fits)],
+    ["Firm staff", (people?.staff ?? []).filter(fits)],
+    ["Contacts", more],
+  ] as const).filter(([, l]) => l.length);
 
   return (
     <div ref={box} className="relative">
@@ -75,6 +96,7 @@ export default function RecipientField({
           onKeyDown={(e) => (e.key === "Escape" || e.key === "Tab") && setOpen(false)}
           placeholder={placeholder ?? "Pick from the list, or type an address"}
           autoComplete="off"
+          spellCheck={false}
           className="flex-1 min-w-0 bg-white border border-line rounded-xl px-3 py-2 text-[14px] outline-none"
         />
       </label>
