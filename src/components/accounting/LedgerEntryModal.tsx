@@ -6,6 +6,7 @@ import type { Matter } from "@/components/NewMatterModal";
 import { money, todayIso, readJson, type Invoice } from "@/components/invoices/shared";
 import { TRUST_IN_METHODS, TRUST_OUT_METHODS, OPERATING_OUT_METHODS } from "@/lib/accounting/ledger";
 import { codeLabel, type ActivityCode, type BankAccount, type PaymentType } from "@/lib/accounting/settings";
+import PartyInput from "@/components/accounting/PartyInput";
 
 export type EntryType = "trust_deposit" | "trust_disbursement" | "trust_to_operating" | "operating_payment" | "operating_expense";
 
@@ -289,7 +290,7 @@ export default function LedgerEntryModal({
           {showParty && (
             <div>
               <label className={label}>{type === "trust_deposit" || type === "operating_payment" ? "Received from" : "Paid to (payee)"}</label>
-              <input value={counterparty} onChange={(e) => setCounterparty(e.target.value)} className={input} placeholder={type === "trust_deposit" ? "e.g. the buyer, or the lender" : "Name on the check"} />
+              <PartyInput matterId={matter || null} value={counterparty} onChange={setCounterparty} className={input} placeholder={type === "trust_deposit" || type === "operating_payment" ? "Who it came from" : "Name on the check"} />
             </div>
           )}
           {showMethod && (

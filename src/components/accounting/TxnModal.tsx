@@ -5,6 +5,7 @@ import { X, Loader2, Trash2, Paperclip, Sparkles, FileText } from "lucide-react"
 import SelectBox from "@/components/SelectBox";
 import { createClient } from "@/lib/supabase/client";
 import { ACCOUNT_LABEL, categoriesFor, CAT, type Account, type Kind, type Txn } from "@/lib/accounting/core";
+import PartyInput from "@/components/accounting/PartyInput";
 
 const field = "w-full border border-line rounded-xl px-3.5 py-2.5 text-[14px] bg-white outline-none focus:border-ink placeholder:text-muted";
 const Label = ({ children }: { children: React.ReactNode }) => <div className="text-[13px] font-medium mb-1.5">{children}</div>;
@@ -245,7 +246,7 @@ export default function TxnModal({
           </div>
           <div>
             <Label>{kind === "income" ? "Received from" : "Paid to"}</Label>
-            <input value={counterparty} onChange={(e) => setCounterparty(e.target.value)} placeholder={kind === "income" ? "Client or payer" : "Vendor"} className={field} />
+            <PartyInput matterId={matterId || null} value={counterparty} onChange={setCounterparty} placeholder={kind === "income" ? "Client or payer" : "Vendor"} className={field} />
           </div>
           <div>
             <Label>Category</Label>
