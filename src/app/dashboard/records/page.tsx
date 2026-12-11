@@ -2,9 +2,9 @@
 
 import ClickAway from "@/components/ClickAway";
 import { menuPanel, frameOuter, frameInner, frameTitle, pageBtnB, pageBtnOpenB, chipTone, kindTone, groupTone } from "@/lib/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { Search, X, ChevronDown, ChevronRight, Loader2, CircleUser, Briefcase, User, Building2, Bookmark, Download, Plus, ShieldCheck, Merge, Landmark, ScrollText, Filter, Check } from "lucide-react";
+import { Search, X, ChevronDown, ChevronRight, Loader2, CircleUser, Briefcase, User, Building2, Bookmark, Download, Plus, ShieldCheck, Merge, Landmark, ScrollText, Filter, Check, ArrowUpDown } from "lucide-react";
 import { GenericDropdown } from "@/components/NewTaskModal";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import { getInitials, getAvatarColor, formatUpdatedAt } from "@/components/NewClientModal";
@@ -31,6 +31,67 @@ type Row = {
   type: string; // vendor or government office type ("" = none)
   search: string;
   updatedAt: string;
+  createdAt: string;
+  person: boolean; // a person's name (sorts by first or last name); companies and matters by the whole name
+};
+
+// How the list is ordered.
+type SortBy = "modified" | "added" | "last" | "first";
+const SORTS: { key: SortBy; label: string }[] = [
+  { key: "modified", label: "Last modified" },
+  { key: "added", label: "Date added" },
+  { key: "last", label: "A–Z by last name" },
+  { key: "first", label: "A–Z by first name" },
+];
+const TITLES = /^(mr|mrs|ms|miss|mx|dr|prof|hon|rev|atty|esq)\.?$/i;
+const SUFFIXES = /^(jr|sr|ii|iii|iv|v|esq|md|phd|cpa|dds|do|rn)\.?$/i;
+// "Mr. Jacek Jozwiak & Mrs. Helena Jozwiak" → first "Jacek", last "Jozwiak";
+// "Smith, John" → first "John", last "Smith".
+function nameParts(name: string): { first: string; last: string } {
+  let n = name.split(/\s+(?:&|and)\s+|\//i)[0].trim();
+  if (/^[^,]+,\s*[^,]+$/.test(n)) {
+    const [l, f] = n.split(/,\s*/);
+    n = `${f} ${l}`;
+  }
+  const words = n.replace(/[()"]/g, "").split(/\s+/).filter(Boolean);
+  while (words.length > 1 && TITLES.test(words[0])) words.shift();
+  while (words.length > 1 && SUFFIXES.test(words[words.length - 1].replace(/,$/, ""))) words.pop();
+  return { first: words[0] ?? "", last: (words[words.length - 1] ?? "").replace(/,$/, "") };
+}
+const sortKey = (r: Row, by: "first" | "last") => {
+  if (!r.person) return r.name.replace(/^(the|a)\s+/i, "").toLowerCase();
+  const p = nameParts(r.name);
+  return (by === "last" ? `${p.last} ${p.first}` : `${p.first} ${p.last}`).toLowerCase();
+};
+const SORT_KEY = "lp:contactsSort";
+let sortMemo: SortBy | null = null; // also used when the browser won't store it
+const sortListeners = new Set<() => void>();
+function subscribeSort(cb: () => void) {
+  sortListeners.add(cb);
+  return () => void sortListeners.delete(cb);
+}
+function readSort(): SortBy {
+  if (sortMemo) return sortMemo;
+  try {
+    const v = window.localStorage.getItem(SORT_KEY);
+    sortMemo = SORTS.some((x) => x.key === v) ? (v as SortBy) : "modified";
+  } catch {
+    sortMemo = "modified";
+  }
+  return sortMemo;
+}
+function writeSort(v: SortBy) {
+  sortMemo = v;
+  try {
+    window.localStorage.setItem(SORT_KEY, v);
+  } catch {
+    /* remembered for this visit only */
+  }
+  for (const cb of sortListeners) cb();
+}
+const letterOf = (key: string) => {
+  const c = key.trim().charAt(0).toUpperCase();
+  return /[A-Z]/.test(c) ? c : "#";
 };
 
 const TABS: { key: Tab; label: string }[] = [
@@ -98,6 +159,13 @@ export default function RecordsPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [limit, setLimit] = useState(PAGE);
+  // The chosen order is remembered on this computer (read after the page loads).
+  const sortBy = useSyncExternalStore(subscribeSort, readSort, () => "modified" as SortBy);
+  const [sortOpen, setSortOpen] = useState(false);
+  const setSortBy = (v: SortBy) => {
+    setLimit(PAGE);
+    writeSort(v);
+  };
 
   // The 50 most recent contacts first (shown straight away), then everyone in the background.
   const [allContactsIn, setAllContactsIn] = useState(false);
@@ -170,6 +238,8 @@ export default function RecordsPage() {
         detail,
         search: [c.name, c.description, c.address ?? "", ...detail].join(" "),
         updatedAt: c.updatedAt,
+        createdAt: c.createdAt ?? c.updatedAt,
+        person: c.type === "Individual",
       });
     }
     for (const m of matters) {
@@ -190,6 +260,8 @@ export default function RecordsPage() {
         detail,
         search: [m.title, m.description, ...detail].join(" "),
         updatedAt: m.updatedAt,
+        createdAt: m.createdAt ?? m.updatedAt,
+        person: false,
       });
     }
     const byId = new Map(contacts.map((c) => [c.id, c]));
@@ -228,6 +300,8 @@ export default function RecordsPage() {
         detail,
         search: [p.name, p.shortName, p.notes, p.address ?? "", p.mobile ?? "", p.vendorType, ...detail].join(" "),
         updatedAt: p.updatedAt,
+        createdAt: p.createdAt ?? p.updatedAt,
+        person: p.kind === "person",
       });
     }
     return out.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
@@ -242,8 +316,16 @@ export default function RecordsPage() {
   const q = query.trim().toLowerCase();
   const shown = useMemo(() => {
     const words = q.split(/\s+/).filter(Boolean);
-    return rows.filter((r) => inTab(r, tab) && (!typeFilter || r.type === typeFilter) && words.every((w) => r.search.toLowerCase().includes(w)));
-  }, [rows, tab, q, typeFilter]);
+    const list = rows.filter((r) => inTab(r, tab) && (!typeFilter || r.type === typeFilter) && words.every((w) => r.search.toLowerCase().includes(w)));
+    if (sortBy === "added") return [...list].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+    if (sortBy === "first" || sortBy === "last") {
+      const keyed = list.map((r) => ({ r, k: sortKey(r, sortBy) }));
+      keyed.sort((a, b) => a.k.localeCompare(b.k, undefined, { sensitivity: "base", numeric: true }));
+      return keyed.map((x) => x.r);
+    }
+    return list; // rows are already newest change first
+  }, [rows, tab, q, typeFilter, sortBy]);
+  const alpha = sortBy === "first" || sortBy === "last";
 
   // Types of company in this tab (Title company, Law firm, County clerk…), most common first.
   const typeCounts = useMemo(() => {
@@ -422,6 +504,35 @@ export default function RecordsPage() {
           ))}
         </div>
         <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+        <div className="bg-[#F3F2F0] border border-[#E8E6E2] rounded-full p-1 ">
+          <GenericDropdown
+            open={sortOpen}
+            setOpen={setSortOpen}
+            align="right"
+            trigger={
+              <>
+                <ArrowUpDown size={13} strokeWidth={1.75} />
+                {SORTS.find((x) => x.key === sortBy)?.label}
+              </>
+            }
+          >
+            <div className="min-w-[220px]">
+              {SORTS.map((x) => (
+                <button
+                  key={x.key}
+                  onClick={() => {
+                    setSortBy(x.key);
+                    setSortOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-[13.5px] font-medium hover:bg-chip transition-colors text-left"
+                >
+                  {x.label}
+                  {sortBy === x.key && <Check size={14} strokeWidth={2} />}
+                </button>
+              ))}
+            </div>
+          </GenericDropdown>
+        </div>
         {loaded && (typeCounts.length > 0 || typeFilter) && (
           <div className="bg-[#F3F2F0] border border-[#E8E6E2] rounded-full p-1 ">
             <GenericDropdown
@@ -526,9 +637,13 @@ export default function RecordsPage() {
         ) : (
           <div className={`${frameInner} p-2 flex flex-col gap-1.5`}>
             {openError && <div className="rounded-xl bg-[#FDECEC] text-[#B42318] px-3.5 py-2 text-[13px]">{openError}</div>}
-            {shown.slice(0, limit).map((r) => (
+            {shown.slice(0, limit).map((r, i, arr) => {
+              const letter = alpha ? letterOf(sortKey(r, sortBy as "first" | "last")) : "";
+              const newLetter = alpha && (i === 0 || letterOf(sortKey(arr[i - 1], sortBy as "first" | "last")) !== letter);
+              return (
+              <div key={r.key} className="contents">
+              {newLetter && <div className="px-2 pt-2 pb-0.5 text-[12px] font-semibold text-muted tracking-wide">{letter}</div>}
               <button
-                key={r.key}
                 onClick={() => open(r)}
                 className="w-full flex items-center gap-3.5 px-4 py-3 text-left rounded-xl bg-[#FCFCFC] border border-[#EBEAE7] hover:bg-[#EFEEEB] transition-colors"
               >
@@ -549,10 +664,14 @@ export default function RecordsPage() {
                   </div>
                   {r.detail.length > 0 && <div className="text-[12.5px] text-muted truncate">{r.detail.join(" · ")}</div>}
                 </div>
-                <span className="text-[12.5px] text-muted flex-shrink-0 hidden sm:block">{r.updatedAt ? formatUpdatedAt(r.updatedAt) : ""}</span>
+                <span className="text-[12.5px] text-muted flex-shrink-0 hidden sm:block" title={sortBy === "added" ? "Date added" : "Last modified"}>
+                  {sortBy === "added" ? (r.createdAt ? `Added ${formatUpdatedAt(r.createdAt)}` : "") : r.updatedAt ? formatUpdatedAt(r.updatedAt) : ""}
+                </span>
                 {opening === r.id ? <Loader2 size={16} className="animate-spin text-muted flex-shrink-0" /> : <ChevronRight size={16} strokeWidth={1.75} className="text-muted flex-shrink-0" />}
               </button>
-            ))}
+              </div>
+              );
+            })}
             {shown.length > limit && (
               <button onClick={() => setLimit((l) => l + PAGE * 2)} className={`${pageBtnB} mx-auto my-2`}>
                 Show more ({(shown.length - limit).toLocaleString()} more)

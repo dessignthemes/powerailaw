@@ -13,6 +13,7 @@ type ClientRow = {
   phone: string | null;
   address: string | null;
   updated_at: string;
+  created_at?: string;
 };
 
 function toClient(row: ClientRow): Client {
@@ -27,6 +28,7 @@ function toClient(row: ClientRow): Client {
     address: row.address,
     matterCount: 0, // computed client-side from the matters list, not stored here
     updatedAt: row.updated_at,
+    createdAt: row.created_at,
   };
 }
 

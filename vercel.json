@@ -6,7 +6,7 @@
     },
     {
       "path": "/api/cron/contacts",
-      "schedule": "30 7 * * *"
+      "schedule": "30 * * * *"
     },
     {
       "path": "/api/cron/digest",

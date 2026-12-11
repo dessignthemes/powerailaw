@@ -30,6 +30,7 @@ export type Client = {
   address: string | null;
   matterCount: number;
   updatedAt: string;
+  createdAt?: string;
 };
 
 export const statusMeta: Record<ClientStatus, { icon: typeof CheckCircle2; color: string }> = {

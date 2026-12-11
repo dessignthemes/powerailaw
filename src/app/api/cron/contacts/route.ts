@@ -4,7 +4,7 @@ import { syncAllOutlookContacts } from "@/lib/data/contactImport";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// Daily: brings in new Outlook contacts for everyone who turned on "keep in step"
+// Every hour: brings in new Outlook contacts for everyone who turned on "keep in step"
 // (Contacts also catches up whenever someone opens it).
 // Vercel sends "Authorization: Bearer <CRON_SECRET>".
 export async function GET(request: Request) {
