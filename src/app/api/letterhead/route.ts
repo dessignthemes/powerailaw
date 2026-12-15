@@ -24,14 +24,15 @@ export async function GET() {
   }
 }
 
-// POST (form data "file"): a new letterhead picture.
+// POST (form data "file"): a new letterhead (Word .docx, or a PNG/JPG picture).
 export async function POST(request: Request) {
   try {
     const { orgId } = await requireUserOrg();
     const form = await request.formData();
     const file = form.get("file");
-    if (!(file instanceof File)) return NextResponse.json({ error: "Choose a PNG or JPG picture." }, { status: 400 });
-    await uploadLetterhead(orgId, new Uint8Array(await file.arrayBuffer()));
+    if (!(file instanceof File)) return NextResponse.json({ error: "Choose a Word file (.docx) or a PNG or JPG picture." }, { status: 400 });
+    if (/\.doc$/i.test(file.name)) return NextResponse.json({ error: "Old .doc files can't be used. In Word, use File → Save As → Word Document (.docx), then upload that." }, { status: 400 });
+    await uploadLetterhead(orgId, new Uint8Array(await file.arrayBuffer()), file.name);
     return NextResponse.json(await current(orgId));
   } catch (e) {
     return fail("POST /api/letterhead", e);

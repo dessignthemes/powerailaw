@@ -1,6 +1,7 @@
 import "server-only";
 import { Document, Packer, Paragraph, TextRun, AlignmentType, PageBreak, UnderlineType, Header, ImageRun } from "docx";
 import type { LetterheadImage } from "@/lib/letterhead";
+import { putInLetterhead } from "@/lib/docTemplates/letterheadDocx";
 
 // Turns a filled template (see format.ts for the light formatting) into a Word file.
 function runs(text: string, base: { bold?: boolean } = {}): TextRun[] {
@@ -16,6 +17,15 @@ function runs(text: string, base: { bold?: boolean } = {}): TextRun[] {
 }
 
 export async function templateToDocx(filled: string, letterhead: LetterheadImage | null = null): Promise<Buffer> {
+  // A Word letterhead: the document goes into the firm's own file, which keeps its header, footer and layout.
+  if (letterhead?.type === "docx") {
+    const plain = await templateToDocx(filled, null);
+    try {
+      return putInLetterhead(plain, letterhead.data);
+    } catch {
+      return plain; // the letterhead file couldn't be used; the document still gets made
+    }
+  }
   const paragraphs: Paragraph[] = [];
   const lines = filled.replace(/\r\n?/g, "\n").split("\n");
   for (const raw of lines) {

@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X, Upload, Loader2, Trash2, Check } from "lucide-react";
+import { X, Upload, Loader2, Trash2, Check, FileText, Download } from "lucide-react";
 import type { DocTemplate } from "@/lib/docTemplates/format";
 
-// AI Templates → Letterhead: the firm's letterhead picture, first page or every
-// page, and which templates (and new blank / AI-written documents) get it.
+// AI Templates → Letterhead: the firm's letterhead (its own Word file, used
+// exactly as it is, or a picture), and which templates (and new blank / AI-written documents) get it.
 
-type Settings = { hasImage: boolean; url: string | null; width: number; height: number; pages: "first" | "all"; templates: string[]; newDocs: boolean };
+type Settings = { hasImage: boolean; url: string | null; type: "png" | "jpg" | "docx"; fileName: string; width: number; height: number; pages: "first" | "all"; templates: string[]; newDocs: boolean };
 
 const readJson = async (r: Response) => {
   const d = await r.json().catch(() => ({}));
@@ -79,7 +79,7 @@ export default function LetterheadModal({ templates, onClose }: { templates: Doc
         <div className="flex items-start justify-between px-6 pt-5 pb-3">
           <div>
             <h2 className="text-[19px] font-semibold">Firm letterhead</h2>
-            <p className="text-[13px] text-muted mt-0.5">Put on the top of Word documents made from the templates you tick below. Text is Times New Roman 12.</p>
+            <p className="text-[13px] text-muted mt-0.5">Used on Word documents made from the templates you tick below. Text is Times New Roman 12.</p>
           </div>
           <button onClick={onClose} aria-label="Close" className="w-8 h-8 rounded-full hover:bg-[#F3F2F0] flex items-center justify-center">
             <X size={16} />
@@ -95,31 +95,45 @@ export default function LetterheadModal({ templates, onClose }: { templates: Doc
           ) : (
             <>
               <div className="rounded-2xl border border-[#E9E7E4] bg-[#F7F6F4] p-4">
-                {s.hasImage && s.url ? (
+                {s.hasImage && s.type === "docx" ? (
+                  <div className="flex items-center gap-3 bg-white rounded-lg border border-[#ECEAE6] px-4 py-3">
+                    <FileText size={20} className="text-[#2B579A] flex-shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-medium truncate">{s.fileName || "Letterhead.docx"}</div>
+                      <div className="text-[12px] text-muted">Word letterhead: its header, footer, margins and anything at the top of its page are used exactly as they are.</div>
+                    </div>
+                    {s.url && (
+                      <a href={s.url} className="text-[12.5px] font-medium text-muted hover:text-ink flex items-center gap-1 flex-shrink-0">
+                        <Download size={13} /> Download
+                      </a>
+                    )}
+                  </div>
+                ) : s.hasImage && s.url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={s.url} alt="Firm letterhead" className="w-full max-h-[180px] object-contain bg-white rounded-lg border border-[#ECEAE6]" />
                 ) : (
                   <div className="text-[13px] text-muted text-center py-6">
-                    No letterhead yet. Upload a picture of it (PNG or JPG), as wide as the page. Tip: in Word, take a screenshot of the letterhead area or save it as a picture.
+                    No letterhead yet. Best: upload your letterhead as a <b>Word file (.docx)</b>, a blank page with the letterhead in its header (and footer), so it comes out exactly as in Word. A PNG or JPG picture of it works too.
                   </div>
                 )}
                 <div className="flex items-center gap-2 mt-3">
                   <button onClick={() => file.current?.click()} disabled={busy} className="bg-white border border-[#E3E0DB] hover:bg-[#F3F2F0] px-3.5 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-60">
-                    {busy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} {s.hasImage ? "Replace picture" : "Upload letterhead"}
+                    {busy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} {s.hasImage ? "Replace letterhead" : "Upload letterhead"}
                   </button>
                   {s.hasImage && (
                     <button
-                      onClick={() => window.confirm("Remove the letterhead picture?") && void send({ method: "DELETE" })}
+                      onClick={() => window.confirm("Remove the letterhead?") && void send({ method: "DELETE" })}
                       disabled={busy}
                       className="px-3 py-1.5 rounded-full text-[13px] text-[#9F1D1D] hover:bg-[#FDECEC] flex items-center gap-1.5"
                     >
                       <Trash2 size={13} /> Remove
                     </button>
                   )}
-                  <input ref={file} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => (upload(e.target.files?.[0]), (e.target.value = ""))} />
+                  <input ref={file} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg" className="hidden" onChange={(e) => (upload(e.target.files?.[0]), (e.target.value = ""))} />
                 </div>
               </div>
 
+              {s.type !== "docx" && (
               <div className="mt-5">
                 <div className="text-[13.5px] font-semibold mb-2">Where it goes</div>
                 <div className="flex gap-2">
@@ -135,6 +149,10 @@ export default function LetterheadModal({ templates, onClose }: { templates: Doc
                   ))}
                 </div>
               </div>
+              )}
+              {s.hasImage && s.type === "docx" && (
+                <p className="mt-4 text-[12.5px] text-muted">First page only or every page follows your Word file (in Word: Header → Different First Page).</p>
+              )}
 
               <div className="mt-5">
                 <div className="text-[13.5px] font-semibold mb-1">Documents that get the letterhead</div>
