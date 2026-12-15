@@ -137,14 +137,62 @@ export async function uploadFileAsVersion(documentId: string, file: File, basedO
   return document;
 }
 
-async function loadFonts() {
-  const get = async (n: string) => {
+// The document's own font and text size (from its styles): serif fonts (Times New
+// Roman…) are shown with Tinos, which has Times New Roman's letter widths;
+// others with Liberation Sans (Arial's widths).
+async function wordLook(bytes: Uint8Array): Promise<{ serif: boolean; size?: number }> {
+  try {
+    const { unzipSync, strFromU8 } = await import("fflate");
+    const files = unzipSync(bytes, { filter: (f) => f.name === "word/styles.xml" || f.name === "word/document.xml" });
+    const styles = files["word/styles.xml"] ? strFromU8(files["word/styles.xml"]) : "";
+    const body = files["word/document.xml"] ? strFromU8(files["word/document.xml"]).slice(0, 200_000) : "";
+    const defaults = styles.match(/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/)?.[0] ?? "";
+    const normal = styles.match(/<w:style [^>]*w:styleId="Normal"[\s\S]*?<\/w:style>/)?.[0] ?? "";
+    const fontOf = (x: string) => x.match(/<w:rFonts [^>]*w:ascii="([^"]+)"/)?.[1] ?? "";
+    const sizeOf = (x: string) => Number(x.match(/<w:sz w:val="(\d+)"/)?.[1] ?? 0) / 2;
+    // The font most of the text uses, else the Normal style's, else the default.
+    const counts = new Map<string, number>();
+    for (const m of body.matchAll(/<w:rFonts [^>]*w:ascii="([^"]+)"/g)) counts.set(m[1], (counts.get(m[1]) ?? 0) + 1);
+    const used = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+    const font = used || fontOf(normal) || fontOf(defaults);
+    const sizes = new Map<number, number>();
+    for (const m of body.matchAll(/<w:sz w:val="(\d+)"/g)) sizes.set(Number(m[1]) / 2, (sizes.get(Number(m[1]) / 2) ?? 0) + 1);
+    const size = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || sizeOf(normal) || sizeOf(defaults) || undefined;
+    return { serif: /times|serif|georgia|garamond|cambria|book antiqua|palatino|century schoolbook|tinos/i.test(font) && !/sans/i.test(font), size };
+  } catch {
+    return { serif: false };
+  }
+}
+
+const TINOS = "https://cdn.jsdelivr.net/npm/@expo-google-fonts/tinos@0.4.2";
+const TINOS_FILES: Record<string, string> = {
+  Regular: "400Regular/Tinos_400Regular.ttf",
+  Bold: "700Bold/Tinos_700Bold.ttf",
+  Italic: "400Regular_Italic/Tinos_400Regular_Italic.ttf",
+  BoldItalic: "700Bold_Italic/Tinos_700Bold_Italic.ttf",
+};
+
+async function loadFonts(bytes?: Uint8Array) {
+  const look = bytes ? await wordLook(bytes) : { serif: false };
+  const sans = async (n: string) => {
     const res = await fetch(`/pdfjs/standard_fonts/LiberationSans-${n}.ttf`);
     if (!res.ok) throw new UploadError("Couldn't load the fonts needed to convert. Please try again.");
     return res.arrayBuffer();
   };
+  // A serif font, falling back to Liberation Sans if it can't be loaded.
+  const get = async (n: string) => {
+    if (look.serif) {
+      try {
+        const res = await fetch(`${TINOS}/${TINOS_FILES[n]}`);
+        if (res.ok) return await res.arrayBuffer();
+      } catch {
+        /* fall back below */
+      }
+    }
+    return sans(n);
+  };
   const [regular, bold, italic, boldItalic] = await Promise.all([get("Regular"), get("Bold"), get("Italic"), get("BoldItalic")]);
-  return { regular, bold, italic, boldItalic };
+  return { regular, bold, italic, boldItalic, bodySize: look.size };
 }
 
 // Draws a Word (.docx) version as PDF pages in the browser, only to look at it.
@@ -152,7 +200,7 @@ async function loadFonts() {
 // A Word (.docx) file's bytes (e.g. an email attachment) drawn as PDF pages, only to look at.
 export async function wordBytesToPdf(bytes: Uint8Array, title: string): Promise<Uint8Array> {
   const { docxToPdf } = await import("@/lib/pdf/docxToPdf");
-  const fonts = await loadFonts();
+  const fonts = await loadFonts(bytes);
   try {
     return (await docxToPdf(bytes.slice().buffer, fonts, title)).pdf;
   } catch {
@@ -162,7 +210,8 @@ export async function wordBytesToPdf(bytes: Uint8Array, title: string): Promise<
 
 export async function previewWordVersion(versionId: string, title: string): Promise<Uint8Array> {
   const { docxToPdf } = await import("@/lib/pdf/docxToPdf");
-  const [bytes, fonts] = await Promise.all([fetchVersionBytes(versionId), loadFonts()]);
+  const bytes = await fetchVersionBytes(versionId);
+  const fonts = await loadFonts(bytes);
   try {
     return (await docxToPdf(bytes.slice().buffer, fonts, title)).pdf;
   } catch {
@@ -174,7 +223,8 @@ export async function previewWordVersion(versionId: string, title: string): Prom
 // the document's next version. The Word version stays in the history.
 export async function convertWordVersionToPdf(documentId: string, title: string, version: { id: string; versionNumber: number; fileModifiedAt?: string | null }) {
   const { docxToPdf, ConvertError } = await import("@/lib/pdf/docxToPdf");
-  const [bytes, fonts] = await Promise.all([fetchVersionBytes(version.id), loadFonts()]);
+  const bytes = await fetchVersionBytes(version.id);
+  const fonts = await loadFonts(bytes);
   let pdf: Uint8Array;
   let skippedImages = 0;
   try {

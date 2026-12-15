@@ -11,7 +11,7 @@
 import { PDFDocument, PDFFont, PDFPage, PDFImage, rgb, type RGB } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 
-export type FontFiles = { regular: ArrayBuffer; bold: ArrayBuffer; italic: ArrayBuffer; boldItalic: ArrayBuffer };
+export type FontFiles = { regular: ArrayBuffer; bold: ArrayBuffer; italic: ArrayBuffer; boldItalic: ArrayBuffer; bodySize?: number }; // bodySize: the document's own text size (pt)
 
 export class ConvertError extends Error {}
 
@@ -450,7 +450,7 @@ export type ConvertResult = { pdf: Uint8Array; pageCount: number; skippedImages:
 
 export async function htmlToPdf(html: string, fontFiles: FontFiles, title: string): Promise<ConvertResult> {
   const blocks: Block[] = [];
-  toBlocks(parseHtml(html).children, 0, blocks);
+  toBlocks(parseHtml(html).children, 0, blocks, fontFiles.bodySize && fontFiles.bodySize >= 8 && fontFiles.bodySize <= 16 ? fontFiles.bodySize : BODY);
   // Leading empty paragraphs would leave a blank top.
   while (blocks[0]?.kind === "text" && !blocks[0].runs.some((r) => "br" in r || r.text.trim())) blocks.shift();
 
