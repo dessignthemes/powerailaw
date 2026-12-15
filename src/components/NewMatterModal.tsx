@@ -758,7 +758,7 @@ export default function NewMatterModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-cream rounded-3xl w-full max-w-[864px] max-h-[90vh] overflow-y-auto "
+        className="bg-cream rounded-3xl w-full max-w-[864px] xl:max-w-[960px] max-h-[calc(100dvh-2rem)] overflow-y-auto "
       >
         <div className="flex items-center justify-between px-7 pt-6 pb-2">
           <div className="flex items-center gap-2 text-[13.5px] text-muted font-medium">
@@ -775,7 +775,7 @@ export default function NewMatterModal({
 
         {basics}
 
-        <div className="flex items-center justify-end px-7 py-5 border-t border-line">
+        <div className="sticky bottom-0 z-10 bg-cream flex items-center justify-end px-7 py-5 border-t border-line">
           <button
             onClick={handleSubmit}
             disabled={!canSave}
