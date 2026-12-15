@@ -426,3 +426,26 @@ export async function trustGuard(orgId: string, id: string) {
   if (!row || row.account !== "trust") return null;
   return { reconciled: !!row.reconciliation_id, voided: !!row.voided_at, unreviewedImport: row.source === "bank_import" && row.status === "needs_review" };
 }
+
+// The last check written from a bank account (the highest check number on its
+// register, voided ones included: their numbers are used), for the check form.
+export async function lastCheck(orgId: string, account: "operating" | "trust", bankAccountId: string | null) {
+  let q = db()
+    .from("acct_transactions")
+    .select("*")
+    .eq("org_id", orgId)
+    .eq("account", account)
+    .not("check_number", "is", null)
+    .neq("check_number", "")
+    .order("created_at", { ascending: false })
+    .limit(300);
+  q = bankAccountId && ID.test(bankAccountId) ? q.eq("bank_account_id", bankAccountId) : q;
+  const r = await q;
+  if (r.error) return null; // before migrations 0082 / 0083
+  type R = { check_number: string; txn_date: string; counterparty: string | null; amount: number | string; voided_at?: string | null };
+  const rows = (r.data ?? []) as R[];
+  if (!rows.length) return null;
+  const num = (x: R) => (/^\d+$/.test(x.check_number) ? Number(x.check_number) : -1);
+  const best = rows.reduce((a, b) => (num(b) > num(a) ? b : a), rows[0]);
+  return { number: best.check_number, date: best.txn_date, payee: best.counterparty ?? "", amount: Number(best.amount), voided: !!best.voided_at };
+}

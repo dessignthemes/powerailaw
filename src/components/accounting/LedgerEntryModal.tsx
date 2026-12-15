@@ -136,6 +136,29 @@ export default function LedgerEntryModal({
   const theirCheck = (type === "trust_deposit" || type === "operating_payment") && (kind === "check" || kind === "cashiers_check");
   const over = outOfTrust && balance != null && Number(amount) > balance + 0.001;
 
+  // The last check written from the chosen account (shown under Check #). With no
+  // next number saved for the account, the next one is suggested from it.
+  const [last, setLast] = useState<{ for: string; check: { number: string; date: string; payee: string; amount: number; voided: boolean } | null } | null>(null);
+  const lastKey = `${bankKind}:${bankId}`;
+  useEffect(() => {
+    if (!ownCheck || !setup) return;
+    let live = true;
+    fetch(`/api/ledger/last-check?account=${bankKind}${bankId ? `&bankAccountId=${bankId}` : ""}`)
+      .then((r) => (r.ok ? r.json() : { last: null }))
+      .then((d: { last: NonNullable<typeof last>["check"] }) => {
+        if (!live) return;
+        setLast({ for: lastKey, check: d.last });
+        const acct = banks.find((a) => a.id === bankId);
+        if (d.last && !acct?.nextCheckNumber && /^\d+$/.test(d.last.number)) setCheckNumber((c) => c || String(Number(d.last!.number) + 1));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- banks is derived from setup
+  }, [ownCheck, setup, bankKind, bankId, lastKey]);
+  const lastShown = last?.for === lastKey ? last : null;
+
   function pickBank(id: string) {
     setBankId(id);
     const b = banks.find((a) => a.id === id);
@@ -208,16 +231,24 @@ export default function LedgerEntryModal({
               </select>
             </div>
           )}
-          {banks.length > 1 && (
+          {setup && (
             <div>
-              <label className={label}>{trustSide ? "Trust account" : "Bank account"}</label>
-              <select value={bankId} onChange={(e) => pickBank(e.target.value)} className={input}>
-                {banks.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {bankLabel(a)}
-                  </option>
-                ))}
-              </select>
+              <label className={label}>
+                {type === "trust_deposit" ? "Into trust account" : type === "operating_payment" ? "Into operating account" : trustSide ? "From trust account" : "From operating account"}
+              </label>
+              {banks.length ? (
+                <select value={bankId} onChange={(e) => pickBank(e.target.value)} className={input}>
+                  {banks.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {bankLabel(a)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="text-[12.5px] text-muted bg-card-alt rounded-xl px-3 py-2">
+                  No {bankKind} account is set up yet. Add the firm&apos;s accounts in AI Accountant → Settings → Bank accounts, so each entry says which account it went through.
+                </div>
+              )}
             </div>
           )}
           {type === "trust_to_operating" && opBanks.length > 1 && (
@@ -309,6 +340,13 @@ export default function LedgerEntryModal({
                 <div>
                   <label className={label}>{ownCheck ? (type === "trust_disbursement" ? "Trust check #" : "Check #") : "Their check # (optional)"}</label>
                   <input value={checkNumber} onChange={(e) => setCheckNumber(e.target.value)} className={input} placeholder="1001" />
+                  {ownCheck && lastShown && (
+                    <div className="text-[12px] text-muted mt-1">
+                      {lastShown.check
+                        ? `Last check written from this account: #${lastShown.check.number}${lastShown.check.voided ? " (voided)" : ""}, ${new Date(`${lastShown.check.date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}${lastShown.check.payee ? `, to ${lastShown.check.payee}` : ""} (${money(lastShown.check.amount)})`
+                        : "No checks written from this account in LawPower yet."}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
