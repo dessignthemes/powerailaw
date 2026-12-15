@@ -12,6 +12,9 @@ import { matterEmailSubject } from "@/lib/mail/matterSubject";
 import type { MatterDetails } from "@/lib/matters/details";
 import AiWriteTools from "@/components/mail/AiWriteTools";
 import PhoneField, { phoneParts, digitsOf, type PhonePerson } from "@/components/mail/PhoneField";
+import MatterDrafts from "@/components/matters/MatterDrafts";
+import { useDraft, draftKey } from "@/lib/drafts/useDraft";
+import { DraftStatus, SaveDraftButton, RestoredNote } from "@/lib/drafts/DraftBits";
 
 type Msg = {
   id: string;
@@ -62,6 +65,7 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const [open, setOpen] = useState<Msg | null>(null);
   const [compose, setCompose] = useState<"email" | "sms" | null>(null);
+  const [draftsVersion, setDraftsVersion] = useState(0); // reload the drafts list when a window closes
   const [forwarding, setForwarding] = useState<Msg | null>(null);
   const [conns, setConns] = useState<Conn[]>([]);
   const awaitingReturn = useRef(false);
@@ -150,6 +154,7 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
 
   return (
     <div className="flex flex-col gap-4">
+      <MatterDrafts matterId={matter.id} version={draftsVersion} onOpen={(kind) => kind === "email" ? setCompose("email") : kind === "text" ? setCompose("sms") : undefined} />
       <SecureMessages matter={matter} client={client} />
       {/* 2. Emails */}
       <div className="flex flex-wrap items-center gap-2 mt-2">
@@ -243,6 +248,7 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
           onClose={() => {
             setCompose(null);
             setForwarding(null);
+            setDraftsVersion((v) => v + 1);
           }}
           onOpened={() => {
             awaitingReturn.current = true;
@@ -256,10 +262,14 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
         <TextComposer
           matter={matter}
           client={client}
-          onClose={() => setCompose(null)}
+          onClose={() => {
+            setCompose(null);
+            setDraftsVersion((v) => v + 1);
+          }}
           onLogged={(messages) => {
             setList(messages);
             setCompose(null);
+            setDraftsVersion((v) => v + 1);
           }}
         />
       )}
@@ -267,12 +277,15 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
   );
 }
 
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, extra, onClose, children }: { title: string; extra?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title} className="bg-cream rounded-3xl w-full max-w-[640px] max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-6 pt-5 pb-2">
-          <div className="text-[15px] font-semibold">{title}</div>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="text-[15px] font-semibold">{title}</div>
+            {extra}
+          </div>
           <button onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
             <X size={18} strokeWidth={1.75} />
           </button>
@@ -373,6 +386,24 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
   }, [matterId]);
   const numbers = phoneParts(phone).filter((p) => digitsOf(p).length >= 10);
   const nameOf = (n: string) => people?.find((p) => digitsOf(p.phone) === digitsOf(n))?.name ?? n;
+  // Saved as a draft as you type (one per matter).
+  const [restoredAt, setRestoredAt] = useState<string | null>(null);
+  const startPhone = client?.phone ?? "";
+  const draft = useDraft({
+    key: draftKey("text", matterId),
+    kind: "text",
+    matterId,
+    title: body.trim().slice(0, 80) || "(empty text)",
+    data: { phone, body, direction },
+    empty: !body.trim(),
+    onLoad: (d, at) => {
+      if (!d) return;
+      setPhone(d.phone ?? "");
+      setBody(d.body ?? "");
+      setDirection(d.direction === "in" ? "in" : "out");
+      setRestoredAt(at);
+    },
+  });
 
   // One text to each number ticked; each is checked for delivery and saved to the matter.
   async function sendRc() {
@@ -397,7 +428,10 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
         failed.push(`${nameOf(to)}: ${(e as Error).message}`);
       }
     }
-    if (!failed.length) return onLogged(last ?? []);
+    if (!failed.length) {
+      await draft.discard();
+      return onLogged(last ?? []);
+    }
     // Some didn't go: keep the window open with only those numbers left in the box.
     setPhone(numbers.filter((n) => !sent.includes(n)).join(", "));
     setError(`${sent.length ? `Sent to ${sent.map(nameOf).join(", ")}. ` : ""}Not delivered: ${failed.join(" ")}`);
@@ -419,6 +453,7 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
         });
         last = d.messages;
       }
+      await draft.discard();
       onLogged(last);
     } catch (e) {
       setError((e as Error).message);
@@ -437,8 +472,20 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
   }
 
   return (
-    <Modal title="Text message" onClose={onClose}>
+    <Modal title="Text message" extra={<DraftStatus status={draft.status} savedAt={draft.savedAt} setup={draft.setup} />} onClose={onClose}>
       <div className="px-6 pb-5 flex flex-col gap-3">
+        {restoredAt && (
+          <RestoredNote
+            savedAt={restoredAt}
+            onDiscard={() => {
+              void draft.discard();
+              setRestoredAt(null);
+              setBody("");
+              setPhone(startPhone);
+              setDirection("out");
+            }}
+          />
+        )}
         {matterSlot}
         <div className="inline-flex self-start bg-chip rounded-full p-1">
           {(["out", "in"] as const).map((d) => (
@@ -507,6 +554,7 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
               </button>
             </>
           )}
+          {!draft.setup && <SaveDraftButton className="ml-auto flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13px] font-medium" disabled={!body.trim()} onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
         </div>
         <div className="text-[12px] text-muted">
           {!matter

@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useDraft, draftKey } from "@/lib/drafts/useDraft";
+import { DraftStatus, SaveDraftButton } from "@/lib/drafts/DraftBits";
 import { ShieldCheck, Loader2, Paperclip, Send, FileText, X, Check, Mail, UserPlus, CheckCheck } from "lucide-react";
 import { composeLinks, subjectWithTag } from "@/lib/mail/matterTag";
 import { numberOf, type Matter } from "@/components/NewMatterModal";
@@ -135,6 +137,28 @@ export default function SecureMessages({ matter, client, preselect = [], compact
   const unreadIn = (key: string) =>
     (thread?.messages ?? []).filter((m) => m.direction !== "firm" && !m.readAt && (key === "client" ? (m.thread ?? "client") === "client" : key === "shared" ? m.thread === "shared" : m.partyId === key)).length;
   const tabParty = parties.find((p) => p.partyId === tab) ?? null;
+  // The message being written is saved as a draft as you type (one per conversation tab).
+  const firstLoad = useRef(true);
+  const draft = useDraft({
+    key: draftKey("portal", matter.id, tab),
+    kind: "portal",
+    matterId: matter.id,
+    title: body.trim().slice(0, 80) || "(attachments only)",
+    data: { body, picked },
+    empty: !body.trim() && !picked.length,
+    onLoad: (d) => {
+      if (d) {
+        setBody(d.body ?? "");
+        setPicked(Array.isArray(d.picked) ? d.picked : []);
+        if (Array.isArray(d.picked) && d.picked.length) setPickerOpen(true);
+      } else if (!firstLoad.current) {
+        // Another tab with no draft: start empty (the last tab's text was saved as its draft).
+        setBody("");
+        setPicked([]);
+      }
+      firstLoad.current = false;
+    },
+  });
 
   const access = thread?.access ?? null;
   const canSend = access && access.status !== "disabled";
@@ -168,6 +192,7 @@ export default function SecureMessages({ matter, client, preselect = [], compact
         body: JSON.stringify({ body, documentIds: picked, thread: tab === "client" || tab === "shared" ? tab : "party", partyId: tabParty?.partyId }),
       });
       setSent({ firm: d.firm, docs: picked.length });
+      void draft.discard();
       setBody("");
       setPicked([]);
       setPickerOpen(false);
@@ -460,10 +485,14 @@ export default function SecureMessages({ matter, client, preselect = [], compact
               <span className="text-[12px] text-muted">
                 {tabParty ? `Attached documents are visible to ${tabParty.name.split(" ")[0]} only.` : tab === "shared" ? "Attached documents are visible to everyone on this file." : "Attached documents become visible to the client in their portal."}
               </span>
+              <span className="ml-auto">
+                <DraftStatus status={draft.status} savedAt={draft.savedAt} setup={draft.setup} />
+              </span>
+              {!draft.setup && <SaveDraftButton className="flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-3.5 py-1.5 rounded-full text-[13px] font-medium" disabled={!body.trim() && !picked.length} onSave={draft.saveNow} />}
               <button
                 onClick={() => void send()}
                 disabled={sending || (!body.trim() && !picked.length)}
-                className="ml-auto flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium"
+                className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium"
               >
                 {sending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Send securely
               </button>
