@@ -43,22 +43,40 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
     return () => window.removeEventListener("keydown", onKey);
   }, [busy, using, onClose]);
 
+  // The templates and the library load side by side; each keeps its own answer
+  // (one finishing first must not throw the other away). Each gives up after 20s.
+  const wantLists = mode === "template";
+  const haveTemplates = templates !== null;
+  const haveLibrary = library !== null;
   useEffect(() => {
-    if (mode !== "template" || templates) return;
+    if (!wantLists || haveTemplates) return;
     let live = true;
-    fetch("/api/doc-templates")
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20_000);
+    fetch("/api/doc-templates", { signal: ctl.signal })
       .then(readJson)
       .then((d) => live && setTemplates([...((d.templates ?? []) as DocTemplate[]), ...((d.samples ?? []) as DocTemplate[])]))
-      .catch((e: Error) => live && (setError(e.message), setTemplates([])));
-    // Before migration 0081 there's no library: the templates are listed on their own.
-    fetch("/api/library")
-      .then((r) => (r.ok ? r.json() : { folders: [], items: [] }))
-      .then((d) => live && setLibrary({ folders: d.folders ?? [], items: d.items ?? [] }))
-      .catch(() => live && setLibrary({ folders: [], items: [] }));
+      .catch((e: Error) => live && (setError(e.name === "AbortError" ? "The firm's templates took too long to load. Close this and try again." : e.message), setTemplates([])))
+      .finally(() => clearTimeout(timer));
     return () => {
       live = false;
     };
-  }, [mode, templates]);
+  }, [wantLists, haveTemplates]);
+  useEffect(() => {
+    if (!wantLists || haveLibrary) return;
+    let live = true;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20_000);
+    // Before migration 0081 there's no library: the templates are listed on their own.
+    fetch("/api/library", { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : { folders: [], items: [] }))
+      .then((d) => live && setLibrary({ folders: d.folders ?? [], items: d.items ?? [] }))
+      .catch(() => live && setLibrary({ folders: [], items: [] }))
+      .finally(() => clearTimeout(timer));
+    return () => {
+      live = false;
+    };
+  }, [wantLists, haveLibrary]);
 
   const words = useMemo(() => q.trim().toLowerCase().split(/\s+/).filter(Boolean), [q]);
   const list = useMemo(() => (templates ?? []).filter((t) => words.every((w) => `${t.name} ${t.category} ${t.description}`.toLowerCase().includes(w))), [templates, words]);
