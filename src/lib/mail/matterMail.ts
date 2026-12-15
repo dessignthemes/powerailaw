@@ -485,7 +485,7 @@ export async function logMessage(
   orgId: string,
   userId: string,
   matterId: string,
-  input: { channel?: unknown; direction?: unknown; phone?: unknown; body?: unknown; sentAt?: unknown; subject?: unknown }
+  input: { channel?: unknown; direction?: unknown; phone?: unknown; body?: unknown; sentAt?: unknown; subject?: unknown; messageId?: string | null }
 ) {
   await matterOf(orgId, matterId);
   const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -506,6 +506,8 @@ export async function logMessage(
       body_text: body,
       sent_at: sentAt,
       created_by: userId,
+      // A RingCentral text's id ("rc:123"), so syncing doesn't add it twice.
+      ...(input.messageId ? { message_id: input.messageId.slice(0, 500), mailbox_user_id: userId } : {}),
     });
   if (error) {
     if (missingTable(error)) throw setup();

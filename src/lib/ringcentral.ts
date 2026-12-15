@@ -38,7 +38,7 @@ export function authorizeUrl(redirectUri: string, state: string) {
   return `${rcServer()}/restapi/oauth/authorize?${q}`;
 }
 
-async function api<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${rcServer()}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init?.headers ?? {}) } });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -104,7 +104,7 @@ export async function disconnect(userId: string) {
   await db().from("ringcentral_connections").delete().eq("user_id", userId);
 }
 
-async function accessToken(userId: string): Promise<{ token: string; row: Row }> {
+export async function accessToken(userId: string): Promise<{ token: string; row: Row }> {
   const row = await connection(userId);
   if (!row) throw new RingCentralError(409, "Connect RingCentral first (Settings → Integrations → RingCentral).");
   if (row.expires_at && Date.parse(row.expires_at) > Date.now() + 60_000) return { token: decrypt(row.access_token), row };
@@ -141,22 +141,55 @@ export function e164(phone: string): string | null {
   return null;
 }
 
-// Send a text from the person's RingCentral number.
-export async function sendSms(userId: string, to: string, text: string) {
+export type SmsNumber = { phoneNumber: string; label: string };
+type RcNumber = { phoneNumber: string; features?: string[]; usageType?: string; label?: string; type?: string };
+const USAGE: Record<string, string> = {
+  DirectNumber: "Direct line",
+  MainCompanyNumber: "Company main number",
+  CompanyNumber: "Company number",
+  AdditionalCompanyNumber: "Company number",
+  CompanyFaxNumber: "Company fax",
+  ForwardedNumber: "Forwarded number",
+  ForwardedCompanyNumber: "Forwarded company number",
+  ContactCenterNumber: "Contact center",
+  BusinessMobileNumber: "Business mobile",
+};
+async function smsNumbersWith(token: string): Promise<SmsNumber[]> {
+  const nums = await api<{ records?: RcNumber[] }>(token, "/restapi/v1.0/account/~/extension/~/phone-number?perPage=100");
+  return (nums.records ?? [])
+    .filter((n) => (n.features ?? []).includes("SmsSender"))
+    .map((n) => ({ phoneNumber: n.phoneNumber, label: n.label || USAGE[n.usageType ?? ""] || "RingCentral number" }));
+}
+
+// The person's RingCentral numbers that can send texts (to pick which one a text goes from).
+export async function listSmsNumbers(userId: string): Promise<{ numbers: SmsNumber[]; current: string | null }> {
+  const { token, row } = await accessToken(userId);
+  return { numbers: await smsNumbersWith(token), current: row.from_number };
+}
+
+// Send a text from one of the person's RingCentral numbers: the one picked (and
+// remembered for next time), or the last one used.
+export async function sendSms(userId: string, to: string, text: string, fromChoice?: string | null) {
   const num = e164(to);
   if (!num) throw new RingCentralError(400, "That phone number doesn't look right. Use a 10-digit US number, or +country code.");
   if (!text.trim()) throw new RingCentralError(400, "Type the message first.");
   const { token, row } = await accessToken(userId);
   let from = row.from_number;
+  const picked = fromChoice ? e164(fromChoice) : null;
+  if (picked && picked !== from) {
+    const mine = await smsNumbersWith(token);
+    if (!mine.some((n) => n.phoneNumber === picked)) throw new RingCentralError(400, "That number can't send texts for you in RingCentral. Pick another number.");
+    from = picked;
+    await db().from("ringcentral_connections").update({ from_number: from }).eq("user_id", userId);
+  }
   if (!from) {
-    const nums = await api<{ records?: { phoneNumber: string; features?: string[] }[] }>(token, "/restapi/v1.0/account/~/extension/~/phone-number?perPage=100");
-    from = (nums.records ?? []).find((n) => (n.features ?? []).includes("SmsSender"))?.phoneNumber ?? null;
+    from = (await smsNumbersWith(token))[0]?.phoneNumber ?? null;
     if (!from) throw new RingCentralError(409, "Your RingCentral user has no number that can send texts. Ask your RingCentral admin to turn on SMS for your number.");
     await db().from("ringcentral_connections").update({ from_number: from }).eq("user_id", userId);
   }
   const sent = await api<RcMessage>(token, "/restapi/v1.0/account/~/extension/~/sms", { method: "POST", body: JSON.stringify({ from: { phoneNumber: from }, to: [{ phoneNumber: num }], text: text.slice(0, 1000) }) });
   const delivery = await checkDelivery(token, sent);
-  return { from, to: num, ...delivery };
+  return { from, to: num, id: sent.id != null ? String(sent.id) : null, ...delivery };
 }
 
 // ---- Delivery check: RingCentral accepts a text first and only later knows whether it arrived.

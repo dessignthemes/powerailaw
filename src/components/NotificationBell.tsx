@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Bell, ListChecks, Folder , MessageSquare, UserPlus, Receipt } from "lucide-react";
 
-type Item = { id: string; kind: "task_assigned" | "matter_assigned" | "task_offered" | "task_accepted" | "portal_message" | "internal_message" | "new_lead" | "invoice_approval"; refId: string; boardId: string | null; title: string; actorName: string; createdAt: string; read: boolean };
+type Item = { id: string; kind: "task_assigned" | "matter_assigned" | "task_offered" | "task_accepted" | "portal_message" | "internal_message" | "new_lead" | "invoice_approval" | "text_received"; refId: string; boardId: string | null; title: string; actorName: string; createdAt: string; read: boolean };
 
 const ago = (iso: string) => {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -21,6 +21,8 @@ const hrefOf = (n: Item) =>
     ? `/dashboard/leads?lead=${n.refId}`
     : n.kind === "internal_message"
     ? `/dashboard/communications?view=internal`
+    : n.kind === "text_received"
+    ? `/dashboard/matters/${n.refId}?tab=emails`
     : n.kind === "portal_message"
     ? n.boardId === n.refId
       ? `/dashboard/client-intake?card=${n.refId}` // a message not tied to a matter: the client's card
@@ -106,7 +108,7 @@ export default function NotificationBell() {
           ) : (
             <div className="max-h-[420px] overflow-y-auto">
               {items.map((n) => {
-                const Icon = n.kind === "invoice_approval" ? Receipt : n.kind === "new_lead" ? UserPlus : n.kind === "portal_message" || n.kind === "internal_message" ? MessageSquare : n.kind === "matter_assigned" ? Folder : ListChecks;
+                const Icon = n.kind === "invoice_approval" ? Receipt : n.kind === "new_lead" ? UserPlus : n.kind === "portal_message" || n.kind === "internal_message" || n.kind === "text_received" ? MessageSquare : n.kind === "matter_assigned" ? Folder : ListChecks;
                 return (
                   <Link key={n.id} href={hrefOf(n)} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 border-b border-[#EBEAE7] last:border-b-0 transition-colors ${n.read ? "hover:bg-[#F3F2F0]" : "bg-[#FFF6F6] hover:bg-[#FDEEEE]"}`}>
                     <span className="w-8 h-8 rounded-xl bg-[#F3F2F0] border border-[#EBEAE7] flex items-center justify-center flex-shrink-0"><Icon size={15} strokeWidth={1.75} className="text-muted" /></span>
@@ -118,6 +120,8 @@ export default function NotificationBell() {
                           ? `New lead from ${n.actorName}`
                           : n.kind === "internal_message"
                           ? `${n.actorName} sent you a message`
+                          : n.kind === "text_received"
+                          ? `${n.actorName} replied to your text`
                           : n.kind === "portal_message"
                           ? `${n.actorName} sent a message through the client portal`
                           : n.kind === "task_offered"
