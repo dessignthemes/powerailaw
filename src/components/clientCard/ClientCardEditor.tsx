@@ -1,5 +1,9 @@
 "use client";
 import ClientRelated from "@/components/clientCard/ClientRelated";
+import { Heading, Field, input, smallSelect, readJson } from "@/components/clientCard/cardUi";
+import ContactPeople from "@/components/clientCard/ContactPeople";
+import DocumentsView, { SaveFirst, type MatterLite } from "@/components/clientCard/CardDocuments";
+import EngagementModal from "@/components/clientCard/EngagementModal";
 import { pageBtnB } from "@/lib/ui";
 
 import { useConflictCheck, ConflictRunButton, ConflictResultBar } from "@/components/conflicts/ConflictStrip";
@@ -14,44 +18,19 @@ import ClientAvatar from "@/components/clientCard/ClientAvatar";
 import PortalView from "@/components/clientCard/PortalView";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Link2, Mail, MessageSquare, Phone, Plus, X, User, ChevronRight, ChevronDown, Loader2, Upload, FileText, Eye, EyeOff, Camera, FileSignature, ClipboardList, MoreHorizontal, Trash2, UserSearch, Users } from "lucide-react";
+import { ArrowLeft, Link2, Mail, MessageSquare, Phone, Plus, X, User, ChevronRight, ChevronDown, Loader2, Eye, EyeOff, Camera, FileSignature, ClipboardList, MoreHorizontal, Trash2, UserSearch, Users } from "lucide-react";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import SelectBox from "@/components/SelectBox";
-import { uploadAnyDocument, versionDownloadUrl, UploadError } from "@/lib/pdf/upload";
-import type { Doc } from "@/components/pdf/DocumentList";
+import { uploadAnyDocument } from "@/lib/pdf/upload";
 import {
-  APT_TYPES, CONTACT_KINDS, CONTACT_PREFERENCES, ENTITY_TYPES, PRACTICE_AREAS, RELATIONSHIP, TITLES, ageFrom, autoLetter, emptyProfile, personName, newPerson, normalizeProfile,
-  personFullTitle, newContactPerson, rolesFor, type CardType, type ContactLine, type ContactPerson, type Person, type Profile,
+  APT_TYPES, CONTACT_KINDS, CONTACT_PREFERENCES, ENTITY_TYPES, PRACTICE_AREAS, RELATIONSHIP, TITLES, ageFrom, autoLetter, emptyProfile, newPerson, normalizeProfile,
+  personFullTitle, type CardType, type ContactLine, type Person, type Profile,
   genderForTitle,
 } from "@/lib/clients/card";
 
 type Section = "person" | "contact" | "related" | "intake" | "details" | "address" | "notes" | "documents" | "mailings" | "matters" | "portal";
 
-const input = "w-full border border-line rounded-lg px-3 py-2 text-[14px] bg-white outline-none focus:border-ink placeholder:text-muted/70";
-const smallSelect = "border border-line rounded-lg px-2.5 py-2 text-[13.5px] bg-white outline-none focus:border-ink";
 
-async function readJson(res: Response) {
-  const d = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(d?.error ?? `Request failed (${res.status})`), { code: d?.code });
-  return d;
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex items-center gap-3 mt-7 mb-3 first:mt-0">
-      <span className="text-[12px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap">{children}</span>
-      <span className="h-px bg-line flex-1" />
-    </div>
-  );
-}
-function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
-  return (
-    <label className={`grid grid-cols-[130px_1fr] items-center gap-3 min-w-0 ${wide ? "@3xl:col-span-2" : ""}`}>
-      <span className="text-[13.5px] text-muted">{label}</span>
-      {children}
-    </label>
-  );
-}
 function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: [T, string][] }) {
   return (
     <div className="flex gap-1 border-b border-line mb-6">
@@ -738,80 +717,6 @@ function CompanyView({ profile, setP, photo, setPhoto }: { profile: Profile; set
   );
 }
 
-// The people the firm deals with at the business, estate, trust or agency.
-function ContactPeople({ entityType, people, onChange }: { entityType: string; people: ContactPerson[]; onChange: (p: ContactPerson[]) => void }) {
-  const roles = rolesFor(entityType);
-  const heading =
-    entityType === "Estate"
-      ? "People for the estate (executor, administrator…)"
-      : entityType === "Trust"
-        ? "People for the trust (trustees…)"
-        : entityType === "Government"
-          ? "People at the agency"
-          : "People we deal with";
-  const setOne = (id: string, patch: Partial<ContactPerson>) => onChange(people.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const listId = `roles-${entityType || "company"}`;
-  return (
-    <div>
-      <Heading>{heading}</Heading>
-      <datalist id={listId}>
-        {roles.map((r) => (
-          <option key={r} value={r} />
-        ))}
-      </datalist>
-      {people.length === 0 && (
-        <p className="text-[13.5px] text-muted mb-3">
-          Add the {entityType === "Estate" ? "executor or administrator" : entityType === "Trust" ? "trustee" : entityType === "Government" ? "official or employee" : "president, owner or employee"} you work with,
-          and how to reach them.
-        </p>
-      )}
-      <div className="grid gap-3">
-        {people.map((p, i) => (
-          <div key={p.id} className="border border-line rounded-xl p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[13px] font-semibold">{p.name.trim() ? `${p.name}${p.role ? ` · ${p.role}` : ""}` : `Person ${i + 1}`}</span>
-              <button
-                onClick={() => {
-                  if (!p.name.trim() || confirm(`Remove ${p.name} from this card?`)) onChange(people.filter((x) => x.id !== p.id));
-                }}
-                className="text-muted hover:text-red-700 w-7 h-7 rounded-full hover:bg-chip flex items-center justify-center"
-                aria-label={`Remove ${p.name || `person ${i + 1}`}`}
-              >
-                <X size={14} />
-              </button>
-            </div>
-            <div className="grid @3xl:grid-cols-2 gap-x-6 gap-y-3">
-              <Field label="Name">
-                <input value={p.name} onChange={(e) => setOne(p.id, { name: e.target.value })} placeholder="e.g. John Smith" className={input} />
-              </Field>
-              <Field label="Role">
-                <input value={p.role} onChange={(e) => setOne(p.id, { role: e.target.value })} list={listId} placeholder={`e.g. ${roles[0]}`} className={input} />
-              </Field>
-              <Field label="Email">
-                <input type="email" value={p.email} onChange={(e) => setOne(p.id, { email: e.target.value })} className={input} />
-              </Field>
-              <Field label="Phone">
-                <input value={p.phone} onChange={(e) => setOne(p.id, { phone: e.target.value })} className={input} />
-              </Field>
-              <Field label="Cell">
-                <input value={p.cell} onChange={(e) => setOne(p.id, { cell: e.target.value })} className={input} />
-              </Field>
-              <Field label="Notes">
-                <input value={p.notes} onChange={(e) => setOne(p.id, { notes: e.target.value })} placeholder="e.g. signs on behalf of the company" className={input} />
-              </Field>
-            </div>
-          </div>
-        ))}
-      </div>
-      {people.length < 20 && (
-        <button onClick={() => onChange([...people, newContactPerson()])} className="mt-3 flex items-center gap-1.5 bg-chip hover:bg-btn px-3.5 py-2 rounded-full text-[13px] font-medium">
-          <Plus size={14} /> Add a person
-        </button>
-      )}
-    </div>
-  );
-}
-
 function DetailsView({ cardType, profile, setP, person, setPerson, auto }: {
   cardType: CardType; profile: Profile; setP: (fn: (p: Profile) => Profile) => void; person: Person; setPerson: (x: Partial<Person>) => void; auto: { title: string; dear: string };
 }) {
@@ -953,141 +858,6 @@ function NotesView({ profile, setP }: { profile: Profile; setP: (fn: (p: Profile
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={profile.labels.supplier} onChange={(e) => setP((p) => ({ ...p, labels: { ...p.labels, supplier: e.target.checked } }))} className="accent-black" /> Supplier</label>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={profile.labels.marketingConsent} onChange={(e) => setP((p) => ({ ...p, labels: { ...p.labels, marketingConsent: e.target.checked } }))} className="accent-black" /> Marketing consent</label>
       </div>
-    </div>
-  );
-}
-
-function SaveFirst({ what }: { what: string }) {
-  return <div className="py-14 text-center text-[14px] text-muted">Save this card first to see its {what}.</div>;
-}
-
-type MatterLite = { id: string; title: string; status: string; category?: string | null; counterparty?: string | null };
-
-function DocumentsView({ clientId, matters }: { clientId: string | null; matters: MatterLite[] }) {
-  const [docs, setDocs] = useState<Doc[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [matterId, setMatterId] = useState("");
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const ids = matters.map((m) => m.id).join(",");
-  const [shared, setShared] = useState<Set<string> | null>(null);
-  useEffect(() => {
-    if (!clientId) return;
-    let live = true;
-    fetch(`/api/client-portal/${clientId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => live && setShared(d ? new Set<string>(d.sharedDocumentIds) : null))
-      .catch(() => null);
-    return () => {
-      live = false;
-    };
-  }, [clientId]);
-  async function toggleShare(docId: string) {
-    const on = !shared?.has(docId);
-    setShared((s) => {
-      const n = new Set(s ?? []);
-      if (on) n.add(docId);
-      else n.delete(docId);
-      return n;
-    });
-    const res = await fetch(`/api/client-portal/documents/${docId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shared: on }) });
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}));
-      setError(d?.error ?? "Couldn’t change sharing.");
-      setShared((s) => {
-        const n = new Set(s ?? []);
-        if (on) n.delete(docId);
-        else n.add(docId);
-        return n;
-      });
-    }
-  }
-  useEffect(() => {
-    if (!clientId) return;
-    let cancelled = false;
-    fetch("/api/documents")
-      .then(readJson)
-      .then((d) => !cancelled && setDocs((d.documents as Doc[]).filter((x) => ids.split(",").includes(x.matterId))))
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => { cancelled = true; };
-  }, [clientId, ids]);
-  if (!clientId) return <SaveFirst what="documents" />;
-  const target = matterId || matters[0]?.id || "";
-  async function upload(file: File) {
-    setBusy(true);
-    setError(null);
-    try {
-      const doc = (await uploadAnyDocument(target, file)) as Doc;
-      setDocs((d) => [doc, ...(d ?? [])]);
-    } catch (e) {
-      setError(e instanceof UploadError ? e.message : "The upload failed. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div>
-      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-        <div className="text-[13px] font-semibold uppercase tracking-wide text-muted">Documents</div>
-        {matters.length > 0 && (
-          <div className="flex items-center gap-2">
-            {matters.length > 1 && (
-              <select value={target} onChange={(e) => setMatterId(e.target.value)} className={smallSelect} aria-label="Matter for the upload">
-                {matters.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-              </select>
-            )}
-            <input ref={fileRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
-            <button onClick={() => fileRef.current?.click()} disabled={busy} className="bg-chip hover:bg-btn px-3.5 py-1.5 rounded-full text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50">
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} Import document
-            </button>
-          </div>
-        )}
-      </div>
-      {error && <div className="mb-3 text-[13px] text-red-700">{error}</div>}
-      {matters.length === 0 ? (
-        <div className="py-12 text-center text-[14px] text-muted">
-          Documents are stored on a matter. <Link href="/dashboard/matters" className="underline underline-offset-2">Create a matter</Link> for this client to add documents.
-        </div>
-      ) : docs === null ? (
-        <div className="py-12 text-center text-[14px] text-muted">Loading…</div>
-      ) : docs.length === 0 ? (
-        <div className="py-12 text-center text-[14px] text-muted">No documents yet.</div>
-      ) : (
-        <div className="border border-line rounded-xl overflow-hidden">
-          <div className="grid grid-cols-[1fr_170px_100px_120px] gap-3 px-4 py-2 text-[12px] font-medium text-muted border-b border-line bg-card-alt/50">
-            <span>Document name</span><span>Matter</span><span>Added</span><span>Client can see</span>
-          </div>
-          {docs.map((d) => {
-            const on = !!shared?.has(d.id);
-            return (
-              <div key={d.id} className="grid grid-cols-[1fr_170px_100px_120px] gap-3 px-4 py-2.5 items-center text-[13.5px] border-b border-line last:border-0 hover:bg-chip/40">
-                <button
-                  onClick={async () => { const v = d.versions[0]; if (v) window.open(await versionDownloadUrl(v.id), "_blank", "noopener"); }}
-                  className="flex items-center gap-2 truncate text-left"
-                >
-                  <FileText size={15} className="text-muted flex-shrink-0" /> <span className="truncate">{d.title}</span>
-                </button>
-                <span className="truncate text-muted">{matters.find((m) => m.id === d.matterId)?.title}</span>
-                <span className="text-muted">{new Date(d.createdAt).toLocaleDateString()}</span>
-                <button
-                  role="switch"
-                  aria-checked={on}
-                  aria-label={`Show ${d.title} in the client portal`}
-                  disabled={shared === null}
-                  onClick={() => toggleShare(d.id)}
-                  title={shared === null ? "Run the client portal database update first" : on ? "Shared in the client portal" : "Not shared"}
-                  className="flex items-center gap-2 text-[12.5px] text-muted disabled:opacity-40"
-                >
-                  <span className={`relative w-8 h-[18px] rounded-full transition-colors ${on ? "bg-[#2F9E5A]" : "bg-btn-ring"}`}>
-                    <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? "left-[16px]" : "left-[2px]"}`} />
-                  </span>
-                  {on ? "Shared" : "Hidden"}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
@@ -1254,74 +1024,6 @@ function IntakeView({ profile, setP, cardType }: { profile: Profile; setP: (fn: 
           </p>
         </>
       )}
-    </div>
-  );
-}
-
-function EngagementModal({ cardType, profile, dear, matters, onClose, onCreate }: {
-  cardType: CardType; profile: Profile; dear: string; matters: MatterLite[];
-  onClose: () => void; onCreate: (opts: Record<string, string>, matterId: string | null) => Promise<void>;
-}) {
-  const a = profile.address.street;
-  const property = [a.street, a.aptNo ? `${a.aptType || "Apt."} ${a.aptNo}` : "", a.city, [a.state, a.zip].filter(Boolean).join(" ")].map((x) => x.trim()).filter(Boolean).join(", ");
-  const names = cardType === "company" ? profile.company.name : personName(profile.people[0]); // "Your Ref" is the lead client
-  const [matterId, setMatterId] = useState(matters[0]?.id ?? "");
-  const [kind, setKind] = useState("purchase - residential");
-  const [prop, setProp] = useState(property);
-  const [ourRef, setOurRef] = useState(`PR:REP-${new Date().getFullYear()}-`);
-  const [yourRef, setYourRef] = useState(names);
-  const [dearLine, setDearLine] = useState(dear);
-  const [date, setDate] = useState(new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }));
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6" onClick={() => !busy && onClose()}>
-      <div className="bg-cream rounded-2xl w-full max-w-[600px] max-h-full overflow-y-auto p-7 " onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between mb-1">
-          <h2 className="text-[20px] font-semibold">Engagement agreement</h2>
-          <button onClick={onClose} disabled={busy} className="text-muted hover:text-ink" aria-label="Close"><X size={18} /></button>
-        </div>
-        <p className="text-[13.5px] text-muted mb-5">Real estate purchase letter, filled in from this client card. You get a Word file to review, and it&apos;s saved to the matter&apos;s Documents.</p>
-        <div className="grid gap-3">
-          <Field label="Matter">
-            <select value={matterId} onChange={(e) => setMatterId(e.target.value)} className={`${smallSelect} w-full`}>
-              {matters.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-              <option value="">Don&apos;t save to a matter (download only)</option>
-            </select>
-          </Field>
-          <Field label="Transaction">
-            <select value={kind} onChange={(e) => setKind(e.target.value)} className={`${smallSelect} w-full`}>
-              {["purchase - residential", "purchase - commercial", "purchase - new construction", "purchase - multi-family"].map((k) => <option key={k}>{k}</option>)}
-            </select>
-          </Field>
-          <Field label="Property"><input value={prop} onChange={(e) => setProp(e.target.value)} placeholder="317 Alpine Street, Lacey, NJ 08731" className={input} /></Field>
-          <Field label="Our ref"><input value={ourRef} onChange={(e) => setOurRef(e.target.value)} className={input} /></Field>
-          <Field label="Your ref"><input value={yourRef} onChange={(e) => setYourRef(e.target.value)} className={input} /></Field>
-          <Field label="Dear"><input value={dearLine} onChange={(e) => setDearLine(e.target.value)} className={input} /></Field>
-          <Field label="Date"><input value={date} onChange={(e) => setDate(e.target.value)} className={input} /></Field>
-        </div>
-        <p className="text-[12.5px] text-muted mt-3">The letter reads: &quot;Representing {cardType === "company" ? profile.company.name : profile.people.map(personName).filter(Boolean).join(" and ") || "…"} with the {kind} of {prop || "…"}.&quot;</p>
-        {err && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13.5px] text-red-700">{err}</div>}
-        <div className="flex justify-end gap-2 mt-6">
-          <button onClick={onClose} disabled={busy} className="bg-chip hover:bg-btn px-4 py-2 rounded-full text-[13.5px] font-medium disabled:opacity-50">Cancel</button>
-          <button
-            disabled={busy || !prop.trim()}
-            onClick={async () => {
-              setBusy(true);
-              setErr(null);
-              try {
-                await onCreate({ description: `${kind} of ${prop.trim()}`, ourRef, yourRef, dear: dearLine, date }, matterId || null);
-              } catch (e) {
-                setErr(e instanceof UploadError ? e.message : (e as Error).message);
-                setBusy(false);
-              }
-            }}
-            className="bg-btn hover:bg-btn-hover px-4 py-2 rounded-full text-[13.5px] font-medium flex items-center gap-1.5 disabled:opacity-50"
-          >
-            {busy && <Loader2 size={14} className="animate-spin" />} Create agreement
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
