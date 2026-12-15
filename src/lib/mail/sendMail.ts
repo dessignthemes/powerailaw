@@ -103,6 +103,12 @@ async function graphJson<T>(token: string, path: string, body: unknown): Promise
 // With files attached: a draft (new, reply or forward), the files added to it
 // (big ones in pieces, so there's no 4 MB limit), then sent.
 async function sendOutlookWithFiles(token: string, m: OutgoingMessage, rcpt: (l?: string[]) => { emailAddress: { address: string } }[]) {
+  const id = await outlookDraft(token, m, rcpt);
+  await graph(token, `/me/messages/${id}/send`, {});
+}
+
+// A draft in Outlook (new, reply or forward) with its files; returns its (encoded) id.
+async function outlookDraft(token: string, m: OutgoingMessage, rcpt: (l?: string[]) => { emailAddress: { address: string } }[]) {
   const people = { toRecipients: rcpt(m.to), ...(m.cc?.length ? { ccRecipients: rcpt(m.cc) } : {}), ...(m.bcc?.length ? { bccRecipients: rcpt(m.bcc) } : {}) };
   let draft: { id: string };
   if (m.reply) draft = await graphJson(token, `/me/messages/${encodeURIComponent(m.reply.messageId)}/createReply`, { comment: m.html ?? textToHtml(m.text), message: people });
@@ -128,7 +134,7 @@ async function sendOutlookWithFiles(token: string, m: OutgoingMessage, rcpt: (l?
       if (!res.ok) throw new SendError(`Outlook couldn't take the attachment “${a.name}”. Please try again.`, 502);
     }
   }
-  await graph(token, `/me/messages/${id}/send`, {});
+  return id;
 }
 
 async function sendOutlook(token: string, m: OutgoingMessage) {
@@ -177,7 +183,8 @@ function mime(m: OutgoingMessage & { from?: string; inReplyTo?: string; referenc
   return [...head, `Content-Type: multipart/mixed; boundary="${mixed}"`, "", `--${mixed}`, altPart, ...parts, `--${mixed}--`].join("\r\n");
 }
 
-async function sendGmail(token: string, m: OutgoingMessage) {
+// The Gmail message (MIME), in the original's thread for a reply; a forward carries the original's files.
+async function gmailRaw(token: string, m: OutgoingMessage) {
   let msg: OutgoingMessage & { inReplyTo?: string; references?: string } = m;
   let threadId: string | undefined;
   if (m.reply) {
@@ -208,7 +215,11 @@ async function sendGmail(token: string, m: OutgoingMessage) {
   }
   const total = (msg.attachments ?? []).reduce((n, a) => n + a.bytes.length, 0);
   if (total > 24 * 1024 * 1024) throw new SendError("Gmail can't send attachments over 25 MB in one email. Share them through Secure Files instead.");
-  const raw = Buffer.from(mime(msg)).toString("base64url");
+  return { raw: Buffer.from(mime(msg)).toString("base64url"), threadId };
+}
+
+async function sendGmail(token: string, m: OutgoingMessage) {
+  const { raw, threadId } = await gmailRaw(token, m);
   const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -242,4 +253,32 @@ export async function sendFromMailbox(orgId: string | null, userId: string, mess
     await log("failed", (e as Error).message);
     throw e;
   }
+}
+
+// "Write it in Outlook / Gmail": the email (recipients, subject, text, signature,
+// attachments) saved as a draft in the person's own mailbox, then opened there.
+export async function draftInMailbox(userId: string, message: OutgoingMessage, prefer?: MailProvider | null): Promise<{ provider: MailProvider; webLink: string }> {
+  const m = withSignature(message);
+  const box = await sendingMailbox(userId, prefer);
+  if (!box) throw new SendError("Reconnect Outlook (or Gmail) once and allow “Send email”, so LawPower can put the email in your mailbox.", 403, "needs_permission");
+  const { token } = await getAccessToken(userId, box.provider);
+  if (box.provider === "microsoft") {
+    const rcpt = (list: string[] = []) => list.map((address) => ({ emailAddress: { address } }));
+    const id = await outlookDraft(token, m, rcpt);
+    const res = await fetch(`https://graph.microsoft.com/v1.0/me/messages/${id}?$select=webLink`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = (await res.json().catch(() => ({}))) as { webLink?: string };
+    return { provider: "microsoft", webLink: d.webLink || "https://outlook.office.com/mail/drafts" };
+  }
+  const { raw, threadId } = await gmailRaw(token, m);
+  const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/drafts", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { raw, ...(threadId ? { threadId } : {}) } }),
+  });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) throw new SendError("Gmail didn't allow it. Reconnect Gmail once and allow “Send email”.", 403, "needs_permission");
+    throw new SendError("Gmail couldn't save the draft. Please try again.", 502);
+  }
+  const d = (await res.json().catch(() => ({}))) as { message?: { id?: string } };
+  return { provider: "google", webLink: d.message?.id ? `https://mail.google.com/mail/u/0/#drafts?compose=${d.message.id}` : "https://mail.google.com/mail/u/0/#drafts" };
 }

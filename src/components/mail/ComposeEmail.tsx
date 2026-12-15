@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import RecipientField, { type Recipient } from "@/components/mail/RecipientField";
 import { X, Send, Info, ExternalLink, Loader2, CheckCircle2 } from "lucide-react";
 import { subjectWithTag, composeLinks } from "@/lib/mail/matterTag";
-import { signatureText } from "@/lib/mail/signatureHtml";
 import SignaturePreview from "@/components/mail/SignaturePreview";
 import { uploadAnyDocument, UploadError } from "@/lib/pdf/upload";
 import EmailAttachments, { ATTACH_LIMIT, type Attached } from "@/components/mail/EmailAttachments";
@@ -195,15 +194,10 @@ export default function ComposeEmail({
     }
   }
   const finalSubject = matterNumber ? subjectWithTag(subject, matterNumber) : subject.trim();
-  // Opening in Outlook / Gmail instead: the signature goes along as plain text,
-  // under the message and above any forwarded email.
-  const linkBody = withSig && signature ? (() => {
-    const i = body.search(/\n*-{6,} Forwarded message -{6,}/);
-    const note = (i < 0 ? body : body.slice(0, i)).trimEnd();
-    return `${note}\n\n${signatureText(signature)}${i < 0 ? "" : body.slice(i)}`;
-  })() : body;
+  // Opening in Outlook / Gmail with a link: no signature added (the mail app adds its own).
+  const linkBody = body;
   const trimmed = linkBody.length > MAX_LINK_BODY ? `${linkBody.slice(0, MAX_LINK_BODY)}\n\n[… shortened]` : linkBody;
-  const links = composeLinks(to, finalSubject, trimmed);
+  const links = composeLinks(to, finalSubject, trimmed, { cc, bcc });
   const list: Provider[] = providers.length ? [...new Set(providers)] : ["google", "microsoft"];
   const label = (p: Provider) => (p === "google" ? "Gmail" : "Outlook");
 
@@ -212,6 +206,33 @@ export default function ComposeEmail({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // "Write it in Outlook / Gmail" with a connected mailbox: the whole email (recipients,
+  // text, attachments) is saved as a draft in that mailbox and opened there.
+  const [opening, setOpening] = useState<Provider | null>(null);
+  async function openInMailbox(p: Provider) {
+    const w = window.open("", "_blank"); // opened now, so the browser doesn't block it
+    setOpening(p);
+    setSendError(null);
+    try {
+      const res = await fetch("/api/mail/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draft: true, provider: p, to, cc, bcc, subject: finalSubject, body, signature: withSig && !!signature, ...(attached.length && matterId ? { matterId, documentIds: attached.map((a) => a.id), asPortalLink: portalLink } : {}), forwardMessageId: nativeForward ? forwardMessage!.id : undefined, replyMessageId: nativeReply ? replyMessage!.id : undefined }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.webLink) throw new Error(d?.error ?? `The email couldn't be put in ${p === "google" ? "Gmail" : "Outlook"}. Please try again.`);
+      if (w) w.location.href = d.webLink;
+      else window.open(d.webLink, "_blank", "noopener");
+      void draft.discard(); // it's a draft in the mailbox now
+      onOpened?.();
+    } catch (e) {
+      w?.close();
+      setSendError((e as Error).message);
+    } finally {
+      setOpening(null);
+    }
+  }
 
   const go = (href: string, newTab: boolean) => {
     if (newTab) window.open(href, "_blank", "noopener");
@@ -292,7 +313,7 @@ export default function ComposeEmail({
             <EmailAttachments matterId={matterId} value={attached} onChange={setAttached} asLink={asLink} onAsLink={setAsLink} onUpload={(f) => void uploadFiles(f)} uploading={uploading} uploadError={uploadError} uploaded={uploaded} />
           )}
           {attached.length > 0 && !canSendHere && senders && (
-            <div className="text-[12px] text-[#8A4B14]">Attachments go along only when you click Send here; writing the email in Outlook or Gmail doesn&apos;t carry them.</div>
+            <div className="text-[12px] text-[#8A4B14]">Attachments can&apos;t go along when the email opens in Outlook or Gmail from a link. Reconnect your mailbox with “Send email” allowed (below) so they do.</div>
           )}
           {signature && (
             <div className="flex flex-col gap-1.5">
@@ -371,8 +392,15 @@ export default function ComposeEmail({
                 </button>
                 <span className="text-[12px] text-muted">or</span>
                 {list.map((p) => (
-                  <button key={p} onClick={() => go(links[p], true)} className="text-[12.5px] underline underline-offset-2 text-muted hover:text-ink">
-                    write it in {label(p)}
+                  <button
+                    key={p}
+                    onClick={() => (senders!.some((c) => c.provider === p) ? void openInMailbox(p) : go(links[p], true))}
+                    disabled={!!opening}
+                    title={senders!.some((c) => c.provider === p) ? `Opens in ${label(p)} as a draft, with the recipients, text and attachments` : undefined}
+                    className="text-[12.5px] underline underline-offset-2 text-muted hover:text-ink disabled:opacity-60 inline-flex items-center gap-1"
+                  >
+                    {opening === p && <Loader2 size={11} className="animate-spin" />}
+                    {opening === p ? `opening in ${label(p)}…` : `write it in ${label(p)}`}
                   </button>
                 ))}
                 {!draft.setup && <SaveDraftButton className="ml-auto flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13px] font-medium" onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
