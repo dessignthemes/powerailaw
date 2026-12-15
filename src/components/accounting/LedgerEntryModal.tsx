@@ -201,7 +201,7 @@ export default function LedgerEntryModal({
   const bankLabel = (a: BankAccount) => `${a.name}${a.bankName ? ` · ${a.bankName}` : ""}${a.accountLast4 ? ` ··${a.accountLast4}` : ""}`;
   return (
     <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center px-4" onClick={() => !busy && onClose()}>
-      <div className="bg-white rounded-2xl w-full max-w-[500px] max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={TITLES[type]}>
+      <div className="bg-white rounded-2xl w-full max-w-[500px] xl:max-w-[560px] max-h-[calc(100dvh-2rem)] overflow-y-auto" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={TITLES[type]}>
         <div className="flex items-center justify-between px-6 pt-5 pb-2">
           <h2 className="text-[17px] font-semibold">{TITLES[type]}</h2>
           <button onClick={onClose} disabled={busy} aria-label="Close" className="w-8 h-8 rounded-full hover:bg-chip flex items-center justify-center">
@@ -365,7 +365,7 @@ export default function LedgerEntryModal({
           {over && <div className="rounded-xl bg-[#FDECEC] text-[#9F1D1D] px-3 py-2 text-[13px]">That&apos;s more than is held in trust for this matter. A client&apos;s trust balance can never go below zero.</div>}
           {error && <div className="rounded-xl bg-[#FDECEC] text-[#9F1D1D] px-3 py-2 text-[13px]">{error}</div>}
         </div>
-        <div className="flex justify-end gap-2 px-6 py-4">
+        <div className="sticky bottom-0 z-10 bg-white flex justify-end gap-2 px-6 py-4 border-t border-line">
           <button onClick={onClose} disabled={busy} className="px-4 py-2 rounded-full text-[13.5px] font-medium hover:bg-chip">
             Cancel
           </button>
