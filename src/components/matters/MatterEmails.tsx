@@ -330,6 +330,12 @@ function MessageView({ m, onClose, onRemove, onForward }: { m: Msg; onClose: () 
   );
 }
 
+// "+12018961949" → "(201) 896-1949"
+const fmtPhone = (p: string) => {
+  const d = p.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : p;
+};
+
 // matter null: picked in matterSlot first (Communications → New → Text message).
 export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: { matter: Matter | null; client: Client | null; matterSlot?: React.ReactNode; onClose: () => void; onLogged: (m: Msg[]) => void }) {
   const [direction, setDirection] = useState<"out" | "in">("out");
@@ -339,11 +345,16 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // RingCentral: texts go out from the person's RingCentral number.
-  const [rc, setRc] = useState<{ configured: boolean; connected: boolean; expired?: boolean; fromNumber?: string | null } | null>(null);
+  const [rc, setRc] = useState<{ configured: boolean; connected: boolean; expired?: boolean; fromNumber?: string | null; numbers?: { phoneNumber: string; label: string }[] } | null>(null);
+  // Which RingCentral number the text goes from (the last one used, to start).
+  const [fromNum, setFromNum] = useState("");
   useEffect(() => {
-    fetch("/api/ringcentral")
+    fetch("/api/ringcentral?numbers=1")
       .then((r) => (r.ok ? r.json() : { configured: false, connected: false }))
-      .then(setRc)
+      .then((d) => {
+        setRc(d);
+        setFromNum(d.fromNumber ?? d.numbers?.[0]?.phoneNumber ?? "");
+      })
       .catch(() => setRc({ configured: false, connected: false }));
   }, []);
   // The matter's people with a phone number (client, buyers/sellers, attorneys, realtors…), to tick.
@@ -378,7 +389,7 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
         const d = await getJson<{ messages: Msg[] | null }>("/api/ringcentral/sms", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ matterId: matter.id, to, text: body }),
+          body: JSON.stringify({ matterId: matter.id, to, text: body, from: fromNum || null }),
         });
         last = d.messages ?? last;
         sent.push(to);
@@ -446,6 +457,18 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
             </button>
           )}
         </div>
+        {direction === "out" && rc?.connected && (rc.numbers?.length ?? 0) > 1 && (
+          <label className="flex flex-col gap-1">
+            <span className="text-[12.5px] font-semibold text-muted">Text from</span>
+            <select value={fromNum} onChange={(e) => setFromNum(e.target.value)} className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none">
+              {rc.numbers!.map((n) => (
+                <option key={n.phoneNumber} value={n.phoneNumber}>
+                  {fmtPhone(n.phoneNumber)} · {n.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1">
           <span className="text-[12.5px] font-semibold text-muted">Message</span>
           <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} className="bg-white border border-line rounded-xl px-3 py-2.5 text-[14px] outline-none resize-y" />
@@ -491,7 +514,7 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
             : direction === "in"
             ? "Saves a text you received to this matter."
             : rc?.connected
-              ? `Sent from your RingCentral number${rc.fromNumber ? ` (${rc.fromNumber})` : ""}. LawPower checks it was delivered, then saves it to this matter.`
+              ? `Sent from ${fromNum ? fmtPhone(fromNum) : "your RingCentral number"}. LawPower checks it was delivered, then saves it to this matter. Replies come into this matter by themselves.`
               : rc?.configured
                 ? "Sign in with RingCentral once, then texts go out from your RingCentral number and are saved here."
                 : "RingCentral isn't connected to LawPower yet: copy the text, paste it in RingCentral (it opens in a new tab), then click Save to matter."}
