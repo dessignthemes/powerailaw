@@ -178,7 +178,7 @@ export default function CreateTaskFromEmail({
   const field = "w-full bg-white border border-line rounded-xl px-3.5 py-2.5 text-[14px] outline-none focus:border-ink";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="bg-cream rounded-3xl w-full max-w-[720px] max-h-[92vh] overflow-y-auto p-6">
+      <div onClick={(e) => e.stopPropagation()} className="bg-cream rounded-3xl w-full max-w-[720px] xl:max-w-[820px] max-h-[calc(100dvh-2rem)] overflow-y-auto p-6">
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h2 className="text-[19px] font-semibold">Create task from email</h2>
@@ -365,7 +365,7 @@ export default function CreateTaskFromEmail({
         )}
         {problem && <div className="mb-3 rounded-xl bg-[#FDECEC] text-[#B42318] px-3.5 py-2 text-[13px]">{problem}</div>}
 
-        <div className="flex justify-end gap-2">
+        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-2 px-6 py-3 bg-cream border-t border-line flex justify-end gap-2">
           <button onClick={onClose} className="px-4 py-2 rounded-full text-[13.5px] font-medium text-muted hover:text-ink">
             Cancel
           </button>

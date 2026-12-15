@@ -198,7 +198,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
 
   return (
     <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="w-full max-w-[720px] max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-6">
+      <div className="w-full max-w-[720px] xl:max-w-[860px] max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-3xl p-6">
         <div className="flex items-start gap-3 mb-4">
           {mode !== "choose" && !saved && (
             <button onClick={() => (setMode("choose"), setError(null))} aria-label="Back" className="w-8 h-8 rounded-full hover:bg-[#F3F2F0] flex items-center justify-center text-muted mt-0.5">
@@ -369,7 +369,8 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
                   )}
                 </div>
                 {notes && <div className="rounded-xl bg-[#FFF4E5] text-[#8A4B14] px-3 py-2 text-[12.5px]">To check: {notes}</div>}
-                <div className="flex justify-end gap-2">
+                {/* Always visible at the bottom of the window, however long the text. */}
+                <div className="sticky bottom-0 -mx-6 -mb-6 px-6 py-3 bg-white border-t border-line flex flex-wrap justify-end gap-2 z-10">
                   {!docDraft.setup && (
                     <SaveDraftButton
                       className="flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium"
