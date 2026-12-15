@@ -13,6 +13,8 @@ import WordTemplateView from "@/components/docTemplates/WordTemplateView";
 import { CreateWithAiModal, FromTextModal, UploadButton, type Draft } from "@/components/docTemplates/CreateModals";
 import { TEMPLATE_CATEGORIES, type DocTemplate } from "@/lib/docTemplates/format";
 import { readJson } from "@/components/docTemplates/shared";
+import TemplateFolders from "@/components/docTemplates/TemplateFolders";
+import { matterTypeOf } from "@/lib/library/types";
 
 type Modal = { kind: "ai" } | { kind: "text"; source: "paste" | "upload"; text?: string; name?: string } | null;
 
@@ -21,6 +23,7 @@ type Modal = { kind: "ai" } | { kind: "text"; source: "paste" | "upload"; text?:
 // matter they become Word documents in the matter's Documents.
 export default function AiTemplatesPage() {
   const { matters } = useWorkspaceData();
+  const usedTypes = useMemo(() => [...new Set(matters.map((m) => matterTypeOf(m)).filter(Boolean))], [matters]);
   const [mine, setMine] = useState<DocTemplate[] | null>(null);
   const [samples, setSamples] = useState<DocTemplate[]>([]);
   const [setupRequired, setSetupRequired] = useState(false);
@@ -307,7 +310,7 @@ export default function AiTemplatesPage() {
           ) : myList.length === 0 ? (
             <div className="text-[12.5px] text-muted py-2 mb-2">{mine.length ? "No templates match." : "None yet. Use New template, or copy a sample."}</div>
           ) : (
-            <div className="flex flex-col gap-1.5 mb-4">{myList.map(row)}</div>
+            <TemplateFolders templates={myList} usedTypes={usedTypes} reload={reload} row={row} />
           )}
           <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5 mt-3">Samples ({sampleList.length})</div>
           <div className="flex flex-col gap-1.5">{sampleList.map(row)}</div>
