@@ -11,6 +11,7 @@ import { autoStatus, type TaskChecklist } from "@/lib/checklist";
 import { WAITING_ON, type WaitingOn } from "@/lib/tasks/waitingOn";
 import { waitingLabel } from "@/lib/tasks/customFilters";
 import Link from "next/link";
+import { initialsFor } from "@/lib/initials";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import {
   formatMinutes,
@@ -253,7 +254,7 @@ export default function TaskDetailModal({
     if (!comment.trim()) return;
     const next = [
       ...comments,
-      { id: crypto.randomUUID(), body: comment.trim(), createdAt: new Date().toISOString() },
+      { id: crypto.randomUUID(), body: comment.trim(), createdAt: new Date().toISOString(), ...(meEmail ? { author: meEmail.toLowerCase() } : {}) },
     ];
     setComments(next);
     setComment("");
@@ -711,14 +712,34 @@ export default function TaskDetailModal({
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
-                  {comments.map((c) => (
-                    <div key={c.id} className="flex items-start gap-2.5">
-                      <span className="w-7 h-7 rounded-full bg-card-alt border border-line text-muted flex items-center justify-center text-[11px] font-medium flex-shrink-0">
-                        M
-                      </span>
-                      <div className="bg-card-alt rounded-2xl px-3.5 py-2.5 text-[14px]">{c.body}</div>
-                    </div>
-                  ))}
+                  {comments.map((c) => {
+                    const who = c.author ? nameOf(c.author) : "";
+                    const when = c.createdAt ? new Date(c.createdAt) : null;
+                    const whenText =
+                      when && !Number.isNaN(when.getTime())
+                        ? when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+                        : "";
+                    return (
+                      <div key={c.id} className="flex items-start gap-2.5">
+                        <span
+                          title={who || "Written before names were recorded"}
+                          className="w-7 h-7 rounded-full bg-card-alt border border-line text-muted flex items-center justify-center text-[11px] font-medium flex-shrink-0"
+                        >
+                          {c.author ? initialsFor(who === c.author ? null : who, c.author) : "–"}
+                        </span>
+                        <div className="min-w-0">
+                          {(who || whenText) && (
+                            <div className="text-[12px] text-muted mb-0.5 px-1">
+                              {who && <span className="font-medium text-ink">{who}</span>}
+                              {who && whenText ? " · " : ""}
+                              {whenText}
+                            </div>
+                          )}
+                          <div className="bg-card-alt rounded-2xl px-3.5 py-2.5 text-[14px] whitespace-pre-wrap break-words">{c.body}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )
             )}
