@@ -24,7 +24,7 @@ async function call(url: string, init?: RequestInit): Promise<Result> {
   const d = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (!d?.error && (res.status === 504 || res.status === 502)) {
-      throw new Error("Reading the documents took too long. Click Read documents again: documents already read are kept, so the next try is faster.");
+      throw new Error("Reading the documents took too long. Click Update using AI again: documents already read are kept, so the next try is faster.");
     }
     const err = new Error(d?.error ?? "Something went wrong. Please try again.") as Error & { code?: string };
     err.code = d?.code;
@@ -231,7 +231,7 @@ export default function KeyDatesCard({ api, onOpenDocuments }: { api: KeyDatesAp
           className="flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-3 py-1.5 rounded-full text-[12.5px] font-medium transition-colors"
         >
           {reading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} strokeWidth={1.75} />}
-          {state?.extractedAt ? "Read documents again" : "Read from documents"}
+          Update using AI
         </button>
       </div>
 
@@ -253,7 +253,7 @@ export default function KeyDatesCard({ api, onOpenDocuments }: { api: KeyDatesAp
           <div className="rounded-xl bg-[#EEF3FB] px-3.5 py-2.5 text-[13px] flex items-center gap-3 flex-wrap">
             <span className="flex-1 min-w-[220px]">The matter has new or changed documents since the dates were last read.</span>
             <button onClick={() => void refresh()} className="bg-white hover:bg-btn px-3 py-1 rounded-full text-[12.5px] font-medium">
-              Read documents
+              Update using AI
             </button>
           </div>
         )}
@@ -398,7 +398,7 @@ export default function KeyDatesCard({ api, onOpenDocuments }: { api: KeyDatesAp
         {!!state?.documents?.length && (
           <div>
             <button onClick={() => setShowDocs((v) => !v)} className="flex items-center gap-1 text-[12.5px] font-medium text-muted hover:text-ink">
-              {showDocs ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Documents read, oldest to newest
+              {showDocs ? <ChevronDown size={13} /> : <ChevronRight size={13} />} Documents and messages read, oldest to newest
             </button>
             {showDocs && (
               <ol className="mt-2 flex flex-col gap-1 text-[12.5px]">

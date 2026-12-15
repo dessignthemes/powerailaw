@@ -371,11 +371,11 @@ export default function MatterDetailsPanel({ matter, keyDates, wide = false }: {
         <button
           onClick={() => void keyDates.refresh()}
           disabled={keyDates.reading}
-          title="Read the matter's documents and fill in what they say (fields you typed are kept)"
+          title="Read the matter's documents, emails, texts, phone logs and notes, and fill in what they say (fields you typed are kept)"
           className="flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-2.5 py-1 rounded-full text-[12px] font-medium transition-colors"
         >
           {keyDates.reading ? <Loader2 size={12} className="animate-spin" /> : <FileSearch size={12} strokeWidth={1.75} />}
-          {keyDates.reading ? "Reading…" : "Fill from documents"}
+          {keyDates.reading ? "Updating…" : "Update using AI"}
         </button>
       </div>
       {error && <div className="mx-4 mt-3 rounded-xl bg-[#FDF1E7] text-[#8A4B14] px-3 py-2 text-[12.5px]">{error}</div>}
