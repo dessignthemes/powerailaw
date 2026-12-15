@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, ClipboardList, Loader2, Sparkles, FileSearch, Contact, CheckCircle2, Plus, X, Split } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardList, Loader2, Sparkles, FileSearch, Contact, CheckCircle2, Plus, X, Split, Users, Mail, Phone } from "lucide-react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { normCompany, normPerson, samePersonLoose } from "@/lib/contacts/names";
@@ -88,6 +88,8 @@ const SECTION_ROLES: Record<string, RegExp> = {
   more: /^(inspector|surveyor)$/i,
 };
 type Linked = { targetId: string; kind: "contact" | "client"; name: string; role: string };
+// "People we deal with" on a company / estate / trust / firm card on this matter.
+type CardPeople = { kind: "client" | "contact"; id: string; name: string; role: string; matterClient: boolean; href: string; people: { id: string; name: string; role: string; email: string; phone: string; cell: string; notes: string }[] };
 
 // Parties, property and contract figures for the matter type (purchase: our client
 // is the buyer; sale: the seller). Filled from documents by the AI, editable by hand.
@@ -144,6 +146,58 @@ export default function MatterDetailsPanel({ matter, keyDates, wide = false }: {
       live = false;
     };
   }, [matter.id, linkTick]);
+  // The people on the matter's company / estate / firm cards (e.g. the estate's executrix), shown under that party.
+  const [cardPeople, setCardPeople] = useState<CardPeople[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/matters/${matter.id}/card-people`)
+      .then((r) => (r.ok ? r.json() : { cards: [] }))
+      .then((d) => live && setCardPeople((d.cards ?? []) as CardPeople[]))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [matter.id, linkTick, matter.clientId]);
+  // The cards whose people belong in a section: our client in its "(our client)" section; others by their role on
+  // the matter, or by their name appearing in the section.
+  function cardsFor(sec: { id: string; title: string; fields: DetailField[] }, d: MatterDetails) {
+    const ours = /our client/i.test(sec.title) || sec.id === "client";
+    const re = SECTION_ROLES[sec.id];
+    const names = sec.fields.map((f) => normCompany(d[f.key]?.value ?? "")).filter(Boolean);
+    return cardPeople.filter((c) => (c.matterClient ? ours : (re && re.test(c.role.trim())) || names.includes(normCompany(c.name))));
+  }
+  function peopleBlock(list: CardPeople[]) {
+    if (!list.length) return null;
+    return list.map((c) => (
+      <div key={`${c.kind}:${c.id}`} className="mt-2 rounded-xl border border-line bg-[#FAFAF9] p-3 flex flex-col gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <Users size={13} className="text-muted" />
+          <span className="text-[12.5px] font-semibold truncate">People at {c.name}</span>
+          <Link href={c.href} className="ml-auto text-[12px] text-muted hover:text-ink underline underline-offset-2 flex-shrink-0" title="Add, change or remove people on the card; every matter shows them">
+            Edit on card
+          </Link>
+        </div>
+        {c.people.map((p) => (
+          <div key={p.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[13px]">
+            <span className="font-medium">{p.name}</span>
+            {p.role && <span className="text-muted">{p.role}</span>}
+            {p.email && (
+              <a href={`mailto:${p.email}`} className="flex items-center gap-1 text-muted hover:text-ink">
+                <Mail size={11} /> {p.email}
+              </a>
+            )}
+            {(p.cell || p.phone) && (
+              <a href={`tel:${(p.cell || p.phone).replace(/[^\d+]/g, "")}`} className="flex items-center gap-1 text-muted hover:text-ink">
+                <Phone size={11} /> {p.cell || p.phone}
+                {p.cell && p.phone ? ` · ${p.phone}` : ""}
+              </a>
+            )}
+            {p.notes && <span className="basis-full text-[12px] text-muted">{p.notes}</span>}
+          </div>
+        ))}
+      </div>
+    ));
+  }
   const known = useMemo<Known[]>(() => {
     const out: Known[] = [];
     for (const c of clients) out.push({ href: `/dashboard/client-intake?card=${c.id}`, name: c.name, person: normPerson(c.name), company: normCompany(c.name) });
@@ -451,6 +505,7 @@ export default function MatterDetailsPanel({ matter, keyDates, wide = false }: {
                       return row(field, details, hint);
                     })}
                     {(sec.id === "buyer" || sec.id === "seller") && partyExtras(sec.id as PartySide, details)}
+                    {peopleBlock(cardsFor(sec, details))}
                   </div>
                 )}
               </div>

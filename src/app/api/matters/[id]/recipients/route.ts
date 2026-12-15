@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireUserOrg } from "@/lib/data/documents";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { listMatterContacts } from "@/lib/data/matterContacts";
+import { matterCardPeople } from "@/lib/data/cardPeople";
 import { cleanDetails, partyPrefix, MAX_PARTIES } from "@/lib/matters/details";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +52,15 @@ export async function GET(_r: Request, { params }: { params: Promise<{ id: strin
     for (const c of await listMatterContacts(orgId, id).catch(() => [])) {
       add(matter, c.name, c.email, c.role || (c.kind === "client" ? "Client" : "Contact"));
       addPhone(c.name, c.phone, c.role || (c.kind === "client" ? "Client" : "Contact"));
+    }
+    // The people on the cards of the matter's companies, estates and firms (e.g. the estate's executrix).
+    for (const card of await matterCardPeople(orgId, id).catch(() => [])) {
+      for (const p of card.people) {
+        const role = `${p.role || "Contact"} · ${card.name}`;
+        add(matter, p.name, p.email, role);
+        addPhone(p.name, p.cell || p.phone, role);
+        if (p.cell && p.phone) addPhone(p.name, p.phone, role);
+      }
     }
     // People in Details with an email (e.g. the buyer's email, the realtor's).
     const d = cleanDetails(row.details);
