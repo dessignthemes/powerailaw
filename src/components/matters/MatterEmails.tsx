@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mail, MessageSquare, ArrowDownLeft, ArrowUpRight, Loader2, RefreshCw, X, ExternalLink, Trash2, Paperclip, Forward, ChevronDown, ChevronRight, FileText, Download } from "lucide-react";
+import { Mail, MessageSquare, ArrowDownLeft, ArrowUpRight, Loader2, RefreshCw, ExternalLink, Trash2, Paperclip, Forward, ChevronDown, ChevronRight, FileText, Download } from "lucide-react";
 import PdfPreview from "@/components/pdf/PdfPreview";
 import { versionDownloadUrl } from "@/lib/pdf/upload";
 import { numberOf, type Matter } from "@/components/NewMatterModal";
@@ -13,6 +13,7 @@ import type { MatterDetails } from "@/lib/matters/details";
 import AiWriteTools from "@/components/mail/AiWriteTools";
 import PhoneField, { phoneParts, digitsOf, type PhonePerson } from "@/components/mail/PhoneField";
 import MatterDrafts from "@/components/matters/MatterDrafts";
+import PopupShell from "@/components/PopupShell";
 import { useDraft, draftKey } from "@/lib/drafts/useDraft";
 import { DraftStatus, SaveDraftButton, RestoredNote } from "@/lib/drafts/DraftBits";
 
@@ -277,22 +278,11 @@ export default function MatterEmails({ matter, client }: { matter: Matter; clien
   );
 }
 
-function Modal({ title, extra, onClose, children }: { title: string; extra?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+function Modal({ title, extra, footer, onClose, children }: { title: string; extra?: React.ReactNode; footer?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title} className="bg-cream rounded-3xl w-full max-w-[640px] max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-6 pt-5 pb-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="text-[15px] font-semibold">{title}</div>
-            {extra}
-          </div>
-          <button onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
-            <X size={18} strokeWidth={1.75} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
+    <PopupShell title={title} extra={extra} footer={footer} onClose={onClose}>
+      {children}
+    </PopupShell>
   );
 }
 
@@ -472,7 +462,51 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
   }
 
   return (
-    <Modal title="Text message" extra={<DraftStatus status={draft.status} savedAt={draft.savedAt} setup={draft.setup} />} onClose={onClose}>
+    <Modal
+      title="Text message"
+      extra={<DraftStatus status={draft.status} savedAt={draft.savedAt} setup={draft.setup} />}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {direction === "in" ? (
+              <button onClick={() => void log()} disabled={busy} className="bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
+                Save to matter
+              </button>
+            ) : rc?.connected ? (
+              <button onClick={() => void sendRc()} disabled={busy || !numbers.length} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
+                {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} {busy ? "Sending, checking delivery…" : numbers.length > 1 ? `Send to ${numbers.length} people with RingCentral` : "Send with RingCentral"}
+              </button>
+            ) : rc?.configured ? (
+              <a href="/api/ringcentral/connect" className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover px-4 py-2 rounded-full text-[13.5px] font-medium">
+                Connect RingCentral to send
+              </a>
+            ) : (
+              <>
+                <button onClick={() => void copyAndOpen()} disabled={!body.trim()} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
+                  <MessageSquare size={13} /> {copied ? "Copied, RingCentral opened" : "Copy text & open RingCentral"}
+                </button>
+                <button onClick={() => void log()} disabled={busy} className="bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
+                  Save to matter
+                </button>
+              </>
+            )}
+            {!draft.setup && <SaveDraftButton className="ml-auto flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13px] font-medium" disabled={!body.trim()} onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
+          </div>
+          <div className="text-[12px] text-muted">
+            {!matter
+              ? "Pick the matter first: the text is saved to that matter's Emails & texts."
+              : direction === "in"
+              ? "Saves a text you received to this matter."
+              : rc?.connected
+                ? `Sent from ${fromNum ? fmtPhone(fromNum) : "your RingCentral number"}. LawPower checks it was delivered, then saves it to this matter. Replies come into this matter by themselves.`
+                : rc?.configured
+                  ? "Sign in with RingCentral once, then texts go out from your RingCentral number and are saved here."
+                  : "RingCentral isn't connected to LawPower yet: copy the text, paste it in RingCentral (it opens in a new tab), then click Save to matter."}
+          </div>
+        </div>
+      }
+    >
       <div className="px-6 pb-5 flex flex-col gap-3">
         {restoredAt && (
           <RestoredNote
@@ -531,42 +565,6 @@ export function TextComposer({ matter, client, matterSlot, onClose, onLogged }: 
             Reconnect RingCentral
           </a>
         )}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          {direction === "in" ? (
-            <button onClick={() => void log()} disabled={busy} className="bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-              Save to matter
-            </button>
-          ) : rc?.connected ? (
-            <button onClick={() => void sendRc()} disabled={busy || !numbers.length} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <MessageSquare size={13} />} {busy ? "Sending, checking delivery…" : numbers.length > 1 ? `Send to ${numbers.length} people with RingCentral` : "Send with RingCentral"}
-            </button>
-          ) : rc?.configured ? (
-            <a href="/api/ringcentral/connect" className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover px-4 py-2 rounded-full text-[13.5px] font-medium">
-              Connect RingCentral to send
-            </a>
-          ) : (
-            <>
-              <button onClick={() => void copyAndOpen()} disabled={!body.trim()} className="flex items-center gap-1.5 bg-btn hover:bg-btn-hover disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-                <MessageSquare size={13} /> {copied ? "Copied, RingCentral opened" : "Copy text & open RingCentral"}
-              </button>
-              <button onClick={() => void log()} disabled={busy} className="bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium">
-                Save to matter
-              </button>
-            </>
-          )}
-          {!draft.setup && <SaveDraftButton className="ml-auto flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13px] font-medium" disabled={!body.trim()} onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
-        </div>
-        <div className="text-[12px] text-muted">
-          {!matter
-            ? "Pick the matter first: the text is saved to that matter's Emails & texts."
-            : direction === "in"
-            ? "Saves a text you received to this matter."
-            : rc?.connected
-              ? `Sent from ${fromNum ? fmtPhone(fromNum) : "your RingCentral number"}. LawPower checks it was delivered, then saves it to this matter. Replies come into this matter by themselves.`
-              : rc?.configured
-                ? "Sign in with RingCentral once, then texts go out from your RingCentral number and are saved here."
-                : "RingCentral isn't connected to LawPower yet: copy the text, paste it in RingCentral (it opens in a new tab), then click Save to matter."}
-        </div>
       </div>
     </Modal>
   );
