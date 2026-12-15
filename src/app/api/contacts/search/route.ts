@@ -38,6 +38,7 @@ export async function GET(request: Request) {
         name: r.name,
         email: r.email,
         phone: r.phone || r.mobile || null,
+        mobile: r.mobile ?? null,
         company: (r.employer_id && empName.get(r.employer_id)) || r.company || "",
         category: r.category ?? "",
         type: r.vendor_type ?? "",
