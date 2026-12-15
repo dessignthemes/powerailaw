@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Search, Sparkles, ClipboardPaste, FileText, Plus, ChevronDown, Loader2, BookOpenText, ListChecks, Wand2 } from "lucide-react";
+import { Search, Sparkles, ClipboardPaste, FileText, Plus, ChevronDown, Loader2, BookOpenText, ListChecks, Wand2, Stamp } from "lucide-react";
 import TemplatesModal from "@/components/templates/TemplatesModal";
 import type { TaskTemplate } from "@/lib/checklist";
 import ClickAway from "@/components/ClickAway";
@@ -14,6 +14,7 @@ import { CreateWithAiModal, FromTextModal, UploadButton, type Draft } from "@/co
 import { TEMPLATE_CATEGORIES, type DocTemplate } from "@/lib/docTemplates/format";
 import { readJson } from "@/components/docTemplates/shared";
 import { FolderTree, Mover, useTemplateFolders } from "@/components/docTemplates/TemplateFolders";
+import LetterheadModal from "@/components/docTemplates/LetterheadModal";
 import { matterTypeOf } from "@/lib/library/types";
 
 type Modal = { kind: "ai" } | { kind: "text"; source: "paste" | "upload"; text?: string; name?: string } | null;
@@ -34,6 +35,7 @@ export default function AiTemplatesPage() {
   const [editorKey, setEditorKey] = useState(0);
   const [modal, setModal] = useState<Modal>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [letterheadOpen, setLetterheadOpen] = useState(false);
   const [reload, setReload] = useState(0);
   // Template maker (the firm's own Word file → a reusable template).
   const [maker, setMaker] = useState<MakerDraft | null>(null);
@@ -278,7 +280,10 @@ export default function AiTemplatesPage() {
             for a matter and get a Word document. <b>Workflow checklists</b>: the step-by-step lists you add to tasks on the Workflow board.
           </p>
         </div>
-        <div className="relative">
+        <div className="relative flex items-center gap-2">
+          <button onClick={() => setLetterheadOpen(true)} className={pageBtnB} title="The firm's letterhead and which templates use it">
+            <Stamp size={14} /> Letterhead
+          </button>
           <button
             onClick={() => setNewOpen((o) => !o)}
             className={newOpen ? pageBtnOpenB : pageBtnB}
@@ -294,6 +299,7 @@ export default function AiTemplatesPage() {
         </div>
       </div>
 
+      {letterheadOpen && <LetterheadModal templates={mine ?? []} onClose={() => setLetterheadOpen(false)} />}
       {setupRequired && (
         <div className="mb-5 rounded-xl bg-[#FFF8EE] border border-[#F6D4A6] px-4 py-3 text-[13.5px]">
           Saving your own templates needs a one-time database update: run <b>supabase/migrations/0049_doc_templates.sql</b> in the Supabase SQL editor, then refresh. The samples and AI drafting work meanwhile.
