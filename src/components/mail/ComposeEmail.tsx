@@ -9,6 +9,8 @@ import SignaturePreview from "@/components/mail/SignaturePreview";
 import { uploadAnyDocument, UploadError } from "@/lib/pdf/upload";
 import EmailAttachments, { ATTACH_LIMIT, type Attached } from "@/components/mail/EmailAttachments";
 import AiWriteTools from "@/components/mail/AiWriteTools";
+import { useDraft, draftKey } from "@/lib/drafts/useDraft";
+import { DraftStatus, SaveDraftButton, RestoredNote } from "@/lib/drafts/DraftBits";
 
 type Provider = "google" | "microsoft";
 
@@ -124,6 +126,29 @@ export default function ComposeEmail({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState(0);
+  const [subject, setSubject] = useState(initialSubject);
+  const [body, setBody] = useState(initialBody);
+  // Saved as a draft as you type (one per matter, or per email replied to / forwarded).
+  const [restoredAt, setRestoredAt] = useState<string | null>(null);
+  const draft = useDraft({
+    key: draftKey("email", matterId, replyMessage ? `re-${replyMessage.id}` : forwardMessage ? `fw-${forwardMessage.id}` : initialBody.trim() ? `${title}-${initialSubject}-${initialBody.slice(0, 300)}` : "new"),
+    kind: "email",
+    matterId,
+    title: subject.trim() || "(no subject)",
+    data: { to, cc, bcc, subject, body, attached, asLink },
+    empty: to === initialTo && cc === initialCc && !bcc && subject === initialSubject && body === initialBody && !attached.length,
+    onLoad: (d, at) => {
+      if (!d) return;
+      setTo(d.to ?? "");
+      setCc(d.cc ?? "");
+      setBcc(d.bcc ?? "");
+      setSubject(d.subject ?? "");
+      setBody(d.body ?? "");
+      setAttached(Array.isArray(d.attached) ? d.attached : []);
+      setAsLink(!!d.asLink);
+      setRestoredAt(at);
+    },
+  });
   // Files dragged in or chosen from the computer: saved to the matter's Documents, then attached.
   async function uploadFiles(files: File[]) {
     if (!matterId || !files.length) return;
@@ -159,6 +184,7 @@ export default function ComposeEmail({
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d?.error ?? "The email couldn't be sent. Please try again.");
       setSent(d.from ?? "your mailbox");
+      void draft.discard();
       if (d.followUp?.id) setFollowUp(d.followUp);
       onSent?.();
       setTimeout(() => onOpened?.(), d.followUp?.id ? 4500 : 1400);
@@ -168,8 +194,6 @@ export default function ComposeEmail({
       setSending(false);
     }
   }
-  const [subject, setSubject] = useState(initialSubject);
-  const [body, setBody] = useState(initialBody);
   const finalSubject = matterNumber ? subjectWithTag(subject, matterNumber) : subject.trim();
   // Opening in Outlook / Gmail instead: the signature goes along as plain text,
   // under the message and above any forwarded email.
@@ -210,12 +234,31 @@ export default function ComposeEmail({
         className="bg-cream rounded-3xl w-full max-w-[640px] max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between px-6 pt-5 pb-2">
-          <div className="text-[15px] font-semibold">{title}</div>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="text-[15px] font-semibold">{title}</div>
+            <DraftStatus status={draft.status} savedAt={draft.savedAt} setup={draft.setup} />
+          </div>
           <button onClick={onClose} aria-label="Close" className="text-muted hover:text-ink">
             <X size={18} strokeWidth={1.75} />
           </button>
         </div>
         <div className="px-6 pb-5 flex flex-col gap-3">
+          {restoredAt && (
+            <RestoredNote
+              savedAt={restoredAt}
+              onDiscard={() => {
+                void draft.discard();
+                setRestoredAt(null);
+                setTo(initialTo);
+                setCc(initialCc);
+                setBcc("");
+                setSubject(initialSubject);
+                setBody(initialBody);
+                setAttached([]);
+                setAsLink(false);
+              }}
+            />
+          )}
           {matterSlot}
           {/* To, Cc and Bcc, each with the matter's people (and the firm's staff) to pick from. */}
           <div className="flex flex-col gap-2">
@@ -332,6 +375,7 @@ export default function ComposeEmail({
                     write it in {label(p)}
                   </button>
                 ))}
+                {!draft.setup && <SaveDraftButton className="ml-auto flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13px] font-medium" onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
               </div>
               {sendError && <div className="rounded-xl bg-[#FDECEC] text-[#9F1D1D] px-4 py-2.5 text-[13px]">{sendError}</div>}
               <div className="text-[12px] text-muted">
@@ -349,6 +393,7 @@ export default function ComposeEmail({
                 <button onClick={() => go(links.app, false)} className="flex items-center gap-1.5 bg-chip hover:bg-btn px-4 py-2 rounded-full text-[13.5px] font-medium">
                   Open in mail app
                 </button>
+                {!draft.setup && <SaveDraftButton onSave={async () => { const ok = await draft.saveNow(); if (ok) onClose(); return ok; }} />}
               </div>
               <div className="text-[12px] text-muted">{footnote ?? "The email opens in your own mailbox, ready to send."}</div>
               {senders && (

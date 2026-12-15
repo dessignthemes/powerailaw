@@ -9,6 +9,8 @@ import UseForMatterModal from "@/components/docTemplates/UseForMatterModal";
 import PreviewText from "@/components/docTemplates/PreviewText";
 import { fitsType, matterTypeOf, type LibraryFolder, type LibraryItem } from "@/lib/library/types";
 import { fileTypeLabel } from "@/lib/documents/fileTypes";
+import { useDraft, draftKey, savedTime } from "@/lib/drafts/useDraft";
+import { DraftStatus, SaveDraftButton } from "@/lib/drafts/DraftBits";
 
 // "Create document" on a matter's Documents tab, linked to AI Templates:
 //  • From the firm library: the firm's standard documents (copied into the matter)
@@ -32,6 +34,32 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(false);
+  // A blank or AI-written document is saved as a draft as you type (one per matter).
+  type DocDraft = { mode: Mode; title: string; body: string; instruction: string; notes: string };
+  const [waiting, setWaiting] = useState<{ data: DocDraft; at: string } | null>(null); // a draft to continue
+  const writing = mode === "blank" || mode === "ai";
+  const draftMode: Mode = mode === "ai" || (mode !== "blank" && !!instruction.trim()) ? "ai" : "blank"; // the writing screen the draft belongs to
+  const docDraft = useDraft<DocDraft>({
+    key: draftKey("document", matter.id),
+    kind: "document",
+    matterId: matter.id,
+    title: title.trim() || (mode === "ai" ? "AI-written document" : "Untitled document"),
+    data: { mode: draftMode, title, body, instruction, notes },
+    empty: !title.trim() && !body.trim() && !instruction.trim(),
+    paused: !writing,
+    onLoad: (d, at) => {
+      if (d && at && (d.mode === "blank" || d.mode === "ai")) setWaiting({ data: d, at });
+    },
+  });
+  function continueDraft() {
+    if (!waiting) return;
+    setTitle(waiting.data.title ?? "");
+    setBody(waiting.data.body ?? "");
+    setInstruction(waiting.data.instruction ?? "");
+    setNotes(waiting.data.notes ?? "");
+    setMode(waiting.data.mode);
+    setWaiting(null);
+  }
   // The firm library (Documents page): folders, files and which templates are tagged for which matter types.
   const [library, setLibrary] = useState<{ folders: LibraryFolder[]; items: LibraryItem[] } | null>(null);
   const [everyType, setEveryType] = useState(false);
@@ -137,6 +165,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
         body: JSON.stringify({ body, values: {}, title: title.trim() || "Untitled", matterId: matter.id, templateName: mode === "ai" ? "Written with AI" : "Blank document", kind: "new" }),
       }).then(readJson);
       setSaved(d.fileName ?? title);
+      void docDraft.discard();
       onCreated();
     } catch (e) {
       setError((e as Error).message);
@@ -184,6 +213,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
               For {matter.matterNumber ? `${matter.matterNumber} · ` : ""}
               {matter.title}. Saved as a Word document in this matter&apos;s Documents.
             </p>
+            {writing && !saved && <DraftStatus status={docDraft.status} savedAt={docDraft.savedAt} setup={docDraft.setup} />}
           </div>
           <button onClick={onClose} aria-label="Close" disabled={!!busy}>
             <X size={16} />
@@ -200,6 +230,26 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
           </div>
         ) : mode === "choose" ? (
           <div className="flex flex-col gap-2.5">
+            {waiting && (
+              <div className="rounded-2xl border border-[#D7E3F7] bg-[#EEF3FB] px-4 py-3 flex items-center gap-3 flex-wrap">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13.5px] font-semibold truncate">Your draft: {waiting.data.title.trim() || (waiting.data.mode === "ai" ? "AI-written document" : "Untitled document")}</div>
+                  <div className="text-[12px] text-muted">Saved {savedTime(waiting.at)}. Starting a new blank or AI document replaces it.</div>
+                </div>
+                <button onClick={continueDraft} className={btn}>
+                  Continue draft
+                </button>
+                <button
+                  onClick={() => {
+                    void docDraft.discard();
+                    setWaiting(null);
+                  }}
+                  className="text-[12.5px] text-muted underline underline-offset-2 hover:text-ink"
+                >
+                  Discard
+                </button>
+              </div>
+            )}
             {option("template", <LayoutTemplate size={17} />, "From the firm library", `The firm's standard documents and templates${type ? ` for ${type} matters` : ""}. Fill-in templates can be filled from this matter by AI.`)}
             {option("blank", <FilePlus2 size={17} />, "Blank document", "Start with an empty page and write it yourself.")}
             {option("ai", <Sparkles size={17} />, "Write it with AI", "Say what you need; the AI drafts it from this matter's details, dates and parties.")}
@@ -320,6 +370,17 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
                 </div>
                 {notes && <div className="rounded-xl bg-[#FFF4E5] text-[#8A4B14] px-3 py-2 text-[12.5px]">To check: {notes}</div>}
                 <div className="flex justify-end gap-2">
+                  {!docDraft.setup && (
+                    <SaveDraftButton
+                      className="flex items-center gap-1.5 bg-chip hover:bg-btn disabled:opacity-50 px-4 py-2 rounded-full text-[13.5px] font-medium"
+                      disabled={(!title.trim() && !body.trim() && !instruction.trim()) || !!busy}
+                      onSave={async () => {
+                        const ok = await docDraft.saveNow();
+                        if (ok) onClose();
+                        return ok;
+                      }}
+                    />
+                  )}
                   <button onClick={() => void save()} disabled={!body.trim() || !!busy} className={btn}>
                     {busy === "save" ? <Loader2 size={14} className="animate-spin" /> : null}
                     {busy === "save" ? "Saving…" : "Save to Documents"}
