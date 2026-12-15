@@ -13,7 +13,7 @@ import WordTemplateView from "@/components/docTemplates/WordTemplateView";
 import { CreateWithAiModal, FromTextModal, UploadButton, type Draft } from "@/components/docTemplates/CreateModals";
 import { TEMPLATE_CATEGORIES, type DocTemplate } from "@/lib/docTemplates/format";
 import { readJson } from "@/components/docTemplates/shared";
-import TemplateFolders from "@/components/docTemplates/TemplateFolders";
+import { FolderTree, Mover, useTemplateFolders } from "@/components/docTemplates/TemplateFolders";
 import { matterTypeOf } from "@/lib/library/types";
 
 type Modal = { kind: "ai" } | { kind: "text"; source: "paste" | "upload"; text?: string; name?: string } | null;
@@ -150,6 +150,9 @@ export default function AiTemplatesPage() {
     () => (workflows ?? []).filter((t) => (!cat || wfCategory(t) === cat) && (!q.trim() || t.name.toLowerCase().includes(q.trim().toLowerCase()))),
     [workflows, q, cat]  
   );
+  const folders = useTemplateFolders(reload, usedTypes);
+  const placed = folders.data?.placed;
+  const wfLoose = useMemo(() => wfList.filter((t) => !placed?.workflow[t.id]), [wfList, placed]);
   // Workflow checklists: show 8, scroll the rest (height measured so exactly 8 rows fit).
   const WF_VISIBLE = 8;
   const wfBox = useRef<HTMLDivElement>(null);
@@ -168,7 +171,7 @@ export default function AiTemplatesPage() {
     const ro = new ResizeObserver(measure);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [wfList]);
+  }, [wfLoose]);
   const allCategories = useMemo(() => {
     const set = new Set<string>();
     for (const t of [...(mine ?? []), ...samples]) if (t.category) set.add(t.category);
@@ -177,6 +180,19 @@ export default function AiTemplatesPage() {
   }, [mine, samples, workflows]);  
   const myList = useMemo(() => (mine ?? []).filter(filterFn), [mine, q, cat]); // eslint-disable-line react-hooks/exhaustive-deps
   const sampleList = useMemo(() => samples.filter(filterFn), [samples, q, cat]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const myLoose = useMemo(() => myList.filter((t) => !placed?.doc[t.id]), [myList, placed]);
+  const wfRow = (t: TaskTemplate) => (
+    <button key={t.id} onClick={() => (setOpen(null), setWorkflowModal({ id: t.id }))} className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-colors ${workflowModal?.id === t.id ? "bg-[#EDEBE8] border-[#E0DDD8]" : "bg-[#F3F2F0] border-[#EBEAE7] hover:bg-[#EFEEEB]"}`}>
+                  <div className="text-[13.5px] font-medium truncate flex items-center gap-1.5">
+                    <span className="truncate">{t.name}</span>
+                    {t.example && <span className="text-[10px] font-semibold bg-white rounded px-1 flex-shrink-0">SAMPLE</span>}
+                  </div>
+                  <div className="text-[12px] text-muted truncate">
+                    {wfCategory(t)} · {t.sections.reduce((n, s) => n + s.items.length, 0)} steps
+                  </div>
+                </button>
+  );
 
   const newMenu = (
     <div className="absolute right-0 top-[calc(100%+14px)] z-50 w-[260px] bg-white rounded-2xl shadow-[0_0_0_6px_#F3F2F0,0_0_0_7px_#E8E6E2] p-1.5">
@@ -302,29 +318,37 @@ export default function AiTemplatesPage() {
               </button>
             ))}
           </div>
-          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5">Your templates{mine ? ` (${myList.length})` : ""}</div>
+          <FolderTree
+            ctx={folders}
+            filtering={!!q.trim() || !!cat}
+            items={[
+              ...myList.map((t) => ({ kind: "doc" as const, id: t.id, name: t.name, node: row(t) })),
+              ...wfList.map((t) => ({ kind: "workflow" as const, id: t.id, name: t.name, node: wfRow(t) })),
+            ]}
+          />
+          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5">{folders.data?.folders.length ? "Your templates · not in a folder" : "Your templates"}{mine ? ` (${myLoose.length})` : ""}</div>
           {mine === null ? (
             <div className="text-[13px] text-muted flex items-center gap-2 py-2">
               <Loader2 size={13} className="animate-spin" /> Loading…
             </div>
-          ) : myList.length === 0 ? (
-            <div className="text-[12.5px] text-muted py-2 mb-2">{mine.length ? "No templates match." : "None yet. Use New template, or copy a sample."}</div>
+          ) : myLoose.length === 0 ? (
+            <div className="text-[12.5px] text-muted py-2 mb-2">{myList.length ? "All of them are in folders." : mine.length ? "No templates match." : "None yet. Use New template, or copy a sample."}</div>
           ) : (
-            <TemplateFolders templates={myList} usedTypes={usedTypes} reload={reload} row={row} />
+            <div className="flex flex-col gap-1.5 mb-4">{myLoose.map((t) => <div key={t.id} className="flex items-center gap-1"><div className="flex-1 min-w-0">{row(t)}</div><Mover ctx={folders} kind="doc" id={t.id} name={t.name} /></div>)}</div>
           )}
           <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5 mt-3">Samples ({sampleList.length})</div>
           <div className="flex flex-col gap-1.5">{sampleList.map(row)}</div>
 
           <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1.5 mt-5 flex items-center gap-1.5">
-            <ListChecks size={12} /> Workflow checklists{workflows ? ` (${wfList.length})` : ""}
+            <ListChecks size={12} /> Workflow checklists{folders.data?.folders.length ? " · not in a folder" : ""}{workflows ? ` (${wfLoose.length})` : ""}
           </div>
           <p className="text-[12px] text-muted mb-2">Step-by-step checklists for tasks on the Workflow board.</p>
           {workflows === null ? (
             <div className="text-[13px] text-muted flex items-center gap-2 py-2">
               <Loader2 size={13} className="animate-spin" /> Loading…
             </div>
-          ) : wfList.length === 0 ? (
-            <div className="text-[12.5px] text-muted py-2">No workflows match.</div>
+          ) : wfLoose.length === 0 ? (
+            <div className="text-[12.5px] text-muted py-2">{wfList.length ? "All of them are in folders." : "No workflows match."}</div>
           ) : (
             <>
             <div
@@ -336,16 +360,11 @@ export default function AiTemplatesPage() {
               style={wfMaxH ? { maxHeight: wfMaxH } : undefined}
               className={`flex flex-col gap-1.5 ${wfMaxH ? "overflow-y-auto pr-1 -mr-1 [scrollbar-width:thin]" : ""}`}
             >
-              {wfList.map((t) => (
-                <button key={t.id} onClick={() => (setOpen(null), setWorkflowModal({ id: t.id }))} className={`w-full text-left px-3.5 py-2.5 rounded-xl transition-colors ${workflowModal?.id === t.id ? "bg-[#EDEBE8] border-[#E0DDD8]" : "bg-[#F3F2F0] border-[#EBEAE7] hover:bg-[#EFEEEB]"}`}>
-                  <div className="text-[13.5px] font-medium truncate flex items-center gap-1.5">
-                    <span className="truncate">{t.name}</span>
-                    {t.example && <span className="text-[10px] font-semibold bg-white rounded px-1 flex-shrink-0">SAMPLE</span>}
-                  </div>
-                  <div className="text-[12px] text-muted truncate">
-                    {wfCategory(t)} · {t.sections.reduce((n, s) => n + s.items.length, 0)} steps
-                  </div>
-                </button>
+              {wfLoose.map((t) => (
+                <div key={t.id} className="flex items-center gap-1">
+                  <div className="flex-1 min-w-0">{wfRow(t)}</div>
+                  <Mover ctx={folders} kind="workflow" id={t.id} name={t.name} />
+                </div>
               ))}
             </div>
             {wfMaxH && !wfAtEnd && (
