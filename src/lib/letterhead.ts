@@ -50,8 +50,9 @@ export async function getLetterhead(orgId: string): Promise<LetterheadSettings> 
 }
 
 async function save(orgId: string, s: LetterheadSettings) {
-  const body = new Blob([JSON.stringify({ ...s, updatedAt: new Date().toISOString() })], { type: "application/json" });
-  const { error } = await db().storage.from(DOCUMENTS_BUCKET).upload(settingsPath(orgId), body, { upsert: true, contentType: "application/json" });
+  // Saved as plain text: the documents storage only takes document and picture types.
+  const body = new Blob([JSON.stringify({ ...s, updatedAt: new Date().toISOString() })], { type: "text/plain" });
+  const { error } = await db().storage.from(DOCUMENTS_BUCKET).upload(settingsPath(orgId), body, { upsert: true, contentType: "text/plain" });
   if (error) throw error;
 }
 
