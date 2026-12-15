@@ -258,7 +258,7 @@ export default function NewEventModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-cream rounded-3xl w-full max-w-[560px] max-h-[90vh] overflow-y-auto"
+        className="bg-cream rounded-3xl w-full max-w-[560px] xl:max-w-[640px] max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         <div className="flex items-center justify-between px-7 pt-6 pb-2">
           <div className="flex items-center gap-2 text-[13.5px] text-muted font-medium">
@@ -618,7 +618,7 @@ export default function NewEventModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-3 px-7 py-5 border-t border-line">
+        <div className="sticky bottom-0 z-10 bg-cream flex items-center justify-end gap-3 px-7 py-5 border-t border-line">
           <button
             onClick={onClose}
             className="text-[14px] font-medium text-muted hover:text-ink transition-colors px-2"
