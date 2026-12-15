@@ -210,6 +210,10 @@ async function withStage(orgId: string, task: BoardTask, beforeChecklist: unknow
 export async function createTaskRow(task: BoardTask, userId: string | null): Promise<BoardTask> {
   const supabase = createAdminClient();
   const orgId = await getCurrentOrgId();
+  if (task.comments?.length) {
+    const meEmail = ((await getSessionUser())?.email ?? "").toLowerCase();
+    task = { ...task, comments: task.comments.map(({ author: _a, ...c }) => (void _a, meEmail ? { ...c, author: meEmail } : c)) };
+  }
 
   const row = await withMatter(orgId, task, { id: task.id, org_id: orgId, created_by: userId, ...toColumns(task), board_id: await boardInOrg(orgId, task.boardId) });
   const { data, error } = await supabase
@@ -262,6 +266,22 @@ export async function updateTaskRow(id: string, incoming: BoardTask & { checklis
     checklistBase !== undefined && rest.checklist && before
       ? { ...rest, checklist: mergeChecklist(cleanChecklist((before as { checklist?: unknown }).checklist), cleanChecklist(checklistBase), cleanChecklist(rest.checklist)) }
       : rest;
+
+  // Comments: each keeps the author it was saved with; new ones are signed with
+  // the signed-in person's email (the browser can't choose whose name shows).
+  if (task.comments) {
+    const meEmail = ((await getSessionUser())?.email ?? "").toLowerCase();
+    const prior = new Map(
+      (Array.isArray((before as { comments?: unknown } | null)?.comments) ? ((before as { comments: TaskComment[] }).comments) : []).map((c) => [c.id, c])
+    );
+    task.comments = task.comments.map((c) => {
+      const old = prior.get(c.id);
+      const author = old ? old.author : meEmail || undefined;
+      const { author: _a, ...restC } = c;
+      void _a;
+      return author ? { ...restC, author } : restC;
+    });
+  }
 
   const base = await withColumn(
     orgId,

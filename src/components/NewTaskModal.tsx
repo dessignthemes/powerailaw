@@ -60,6 +60,7 @@ export type TaskComment = {
   id: string;
   body: string;
   createdAt: string;
+  author?: string; // email of the person who wrote it (set by the server)
 };
 
 // Today's date in the user's local timezone as "YYYY-MM-DD" (the format
