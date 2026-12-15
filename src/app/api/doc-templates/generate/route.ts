@@ -9,17 +9,18 @@ import { failTemplate } from "@/lib/docTemplates/api";
 import { templateFile } from "@/lib/data/templateMaker";
 import { fillDocx } from "@/lib/docTemplates/docxTag";
 import { DocTemplateError } from "@/lib/data/docTemplates";
+import { letterheadFor } from "@/lib/letterhead";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// POST { body, values, title, matterId?, templateName? } → a Word document.
+// POST { body, values, title, matterId?, templateName?, templateId?, kind?: "new" } → a Word document.
 // With a matter: saved to that matter's Documents (returns documentId); without:
 // returned as a file to download (base64).
 export async function POST(request: Request) {
   try {
     const ctx = await getAiCtx();
-    const b = (await request.json().catch(() => ({}))) as { body?: unknown; values?: unknown; title?: unknown; matterId?: unknown; templateName?: unknown; templateId?: unknown };
+    const b = (await request.json().catch(() => ({}))) as { body?: unknown; values?: unknown; title?: unknown; matterId?: unknown; templateName?: unknown; templateId?: unknown; kind?: unknown };
     const body = typeof b.body === "string" ? b.body : "";
     const values: Record<string, string> = {};
     if (b.values && typeof b.values === "object") for (const [k, v] of Object.entries(b.values as Record<string, unknown>)) values[k] = typeof v === "string" ? v.slice(0, 4000) : "";
@@ -38,7 +39,10 @@ export async function POST(request: Request) {
       }
     } else {
       if (!body.trim()) return NextResponse.json({ error: "The template is empty." }, { status: 400 });
-      bytes = await templateToDocx(fillBody(body, values));
+      // The firm's letterhead, when this template (or new blank / AI-written documents) is ticked for it.
+      const tid = typeof b.templateId === "string" && /^[0-9a-f-]{36}$/i.test(b.templateId) ? b.templateId : null;
+      const letterhead = await letterheadFor(ctx.orgId, tid, b.kind === "new").catch(() => null);
+      bytes = await templateToDocx(fillBody(body, values), letterhead);
     }
     const title = (typeof b.title === "string" && b.title.trim() ? b.title.trim() : typeof b.templateName === "string" ? b.templateName : "Document").slice(0, 150);
     const fileName = `${title.replace(/[\\/:*?"<>|]+/g, " ").trim()}.docx`;

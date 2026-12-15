@@ -134,7 +134,7 @@ export default function CreateDocumentModal({ matter, matters, onClose, onCreate
       const d = await fetch("/api/doc-templates/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, values: {}, title: title.trim() || "Untitled", matterId: matter.id, templateName: mode === "ai" ? "Written with AI" : "Blank document" }),
+        body: JSON.stringify({ body, values: {}, title: title.trim() || "Untitled", matterId: matter.id, templateName: mode === "ai" ? "Written with AI" : "Blank document", kind: "new" }),
       }).then(readJson);
       setSaved(d.fileName ?? title);
       onCreated();

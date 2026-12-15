@@ -69,7 +69,7 @@ export default function UseForMatterModal({
       const d = await fetch("/api/doc-templates/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: template.body, values, title, matterId: saveToMatter ? matterId : null, templateName: template.name, ...(template.format === "docx" && template.id ? { templateId: template.id } : {}) }),
+        body: JSON.stringify({ body: template.body, values, title, matterId: saveToMatter ? matterId : null, templateName: template.name, ...(template.id ? { templateId: template.id } : {}) }),
       }).then(readJson);
       setDone(d);
       if (!saveToMatter) downloadBase64(d.base64, d.fileName);
