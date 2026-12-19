@@ -37,6 +37,7 @@ export type BoardTask = {
   isPrivate?: boolean; // only the creator and the assignee see it
   dueDate: string | null;
   dueTime?: string | null; // "15:30" on the due date (optional)
+  followUpDate?: string | null; // follow up on this day: until then it's snoozed (off the daily email, not due / overdue)
   attachments?: TaskAttachment[]; // documents attached to the task
   comments?: TaskComment[];
   boardId?: string | null; // null/undefined = main Task Board
@@ -56,6 +57,7 @@ export type BoardTask = {
 // A document attached to a task (a document on the matter's Documents).
 export type TaskAttachment = { documentId: string; versionId: string; name: string; fileType?: string };
 
+// A progress note on a task (shown as "Progress notes"), signed with its author and time.
 export type TaskComment = {
   id: string;
   body: string;

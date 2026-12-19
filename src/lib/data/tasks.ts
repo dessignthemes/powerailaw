@@ -18,6 +18,7 @@ type TaskRow = {
   assignee: string | null;
   due_date: string | null;
   due_time?: string | null;
+  follow_up_date?: string | null;
   attachments?: unknown;
   comments: TaskComment[] | null;
   board_id?: string | null;
@@ -56,6 +57,7 @@ function toTask(row: TaskRow): BoardTask {
     assignee: row.assignee,
     dueDate: row.due_date,
     dueTime: row.due_time ?? null,
+    followUpDate: row.follow_up_date ?? null,
     attachments: cleanAttachments(row.attachments),
     comments: Array.isArray(row.comments) ? row.comments : [],
     boardId: row.board_id ?? null,
@@ -86,6 +88,8 @@ function toColumns(task: BoardTask) {
     // A due time and attachments (migration 0074): only sent when set on the task.
     ...(task.dueTime !== undefined ? { due_time: task.dueTime && /^[0-2]\d:[0-5]\d$/.test(task.dueTime) ? task.dueTime : null } : {}),
     ...(task.attachments !== undefined ? { attachments: cleanAttachments(task.attachments) } : {}),
+    // Follow up on (migration 0096): only sent when set or cleared on the task.
+    ...(task.followUpDate !== undefined ? { follow_up_date: task.followUpDate && /^\d{4}-\d{2}-\d{2}$/.test(task.followUpDate) ? task.followUpDate : null } : {}),
     comments: task.comments ?? [],
     // Only sent when the card has been arranged by hand.
     ...(typeof task.position === "number" && Number.isFinite(task.position) ? { position: task.position } : {}),
@@ -138,10 +142,11 @@ export function canSeeTask(row: { is_private?: boolean | null; created_by?: stri
 // Private needs migration 0054; never drop it silently (the task would quietly become visible to all).
 export class TaskSetupError extends Error {
   status = 503;
-  constructor() {
-    super("Private tasks need a one-time database update: run supabase/migrations/0054_private_tasks.sql in the Supabase SQL editor, then try again.");
+  constructor(message = "Private tasks need a one-time database update: run supabase/migrations/0054_private_tasks.sql in the Supabase SQL editor, then try again.") {
+    super(message);
   }
 }
+const FOLLOW_UP_SETUP = "Follow-up dates need a one-time database update: run supabase/migrations/0096_task_follow_up.sql in the Supabase SQL editor, then try again.";
 
 export class TaskAccessError extends Error {
   status = 404;
@@ -303,9 +308,10 @@ export async function updateTaskRow(id: string, incoming: BoardTask & { checklis
     }
   }
   let { data, error } = await run(fields);
-  for (const col of ["updated_by", "column_id", "position", "checklist", "waiting_on", "offered_to", "instructions", "assigned_by", "is_private"]) {
+  for (const col of ["updated_by", "column_id", "position", "checklist", "waiting_on", "offered_to", "instructions", "assigned_by", "is_private", "follow_up_date"]) {
     if (!error || !new RegExp(col).test(error.message ?? "") || !(col in fields)) continue;
     if (col === "is_private" && fields.is_private === true) throw new TaskSetupError();
+    if (col === "follow_up_date" && fields.follow_up_date) throw new TaskSetupError(FOLLOW_UP_SETUP);
     const { [col]: _drop, ...rest } = fields;
     void _drop;
     fields = rest;

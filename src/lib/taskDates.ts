@@ -36,14 +36,27 @@ export function rangeBounds(range: DueRange) {
   return { start: ymd(nextStart), end: ymd(nextEnd), includeOverdue: false, today: todayStr };
 }
 
+// Snoozed: a follow-up date still to come. Until then the task isn't due or
+// overdue anywhere (it's off the daily email too).
+export function isSnoozed(t: BoardTask) {
+  return t.status !== "done" && !!t.followUpDate && t.followUpDate > ymd(new Date());
+}
+
+// Its follow-up day has come (or passed): it counts as due today.
+export function followUpDue(t: BoardTask) {
+  return t.status !== "done" && !!t.followUpDate && t.followUpDate <= ymd(new Date());
+}
+
 // Open (not done) tasks due in the range. "today" and "week" also include
-// anything overdue, since that still needs doing.
+// anything overdue, since that still needs doing, and follow-ups that are due.
 export function isDueIn(t: BoardTask, range: DueRange) {
-  if (t.status === "done" || !t.dueDate) return false;
+  if (t.status === "done" || isSnoozed(t)) return false;
   const b = rangeBounds(range);
+  if (b.includeOverdue && followUpDue(t)) return true;
+  if (!t.dueDate) return false;
   return (t.dueDate >= b.start && t.dueDate <= b.end) || (b.includeOverdue && t.dueDate < b.today);
 }
 
 export function isOverdue(t: BoardTask) {
-  return t.status !== "done" && !!t.dueDate && t.dueDate < ymd(new Date());
+  return t.status !== "done" && !isSnoozed(t) && !!t.dueDate && t.dueDate < ymd(new Date());
 }
