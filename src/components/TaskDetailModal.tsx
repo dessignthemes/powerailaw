@@ -12,6 +12,7 @@ import { WAITING_ON, type WaitingOn } from "@/lib/tasks/waitingOn";
 import { waitingLabel } from "@/lib/tasks/customFilters";
 import Link from "next/link";
 import { initialsFor } from "@/lib/initials";
+import { ymd as ymdOf } from "@/lib/taskDates";
 import { useWorkspaceData } from "@/context/WorkspaceDataContext";
 import {
   formatMinutes,
@@ -32,6 +33,7 @@ import {
   Trash2,
   ExternalLink,
   CalendarDays,
+  AlarmClock,
   Check,
   Hourglass,
   LayoutGrid,
@@ -53,7 +55,7 @@ import {
 
 
 
-const detailTabs = ["Comments", "Attachments", "Time tracking", "Contacts"];
+const detailTabs = ["Progress notes", "Attachments", "Time tracking", "Contacts"];
 
 export default function TaskDetailModal({
   task,
@@ -120,7 +122,10 @@ export default function TaskDetailModal({
   })();
   const [priorityOpen, setPriorityOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
-  const [tab, setTab] = useState("Comments");
+  // Follow up on (snooze): until that day the task is off the daily email and not shown as due / overdue.
+  const [followUpDate, setFollowUpDate] = useState<string | null>(task.followUpDate ?? null);
+  const [followOpen, setFollowOpen] = useState(false);
+  const [tab, setTab] = useState("Progress notes");
   const [comment, setComment] = useState("");
   const [comments, setComments] = useState<TaskComment[]>(task.comments ?? []);
   const [checklist, setChecklist] = useState<TaskChecklist | null>(task.checklist ?? null);
@@ -265,7 +270,7 @@ export default function TaskDetailModal({
 
   function commit(patch: Partial<BoardTask>) {
     if (!(patch.title ?? title).trim()) return;
-    onUpdate({ ...task, title, description, status, priority, assignee, dueDate, ...(task.dueTime !== undefined || dueTime ? { dueTime } : {}), ...(task.attachments !== undefined || attachments.length ? { attachments } : {}), comments, checklist, waitingOn, instructions, boardId, offeredTo, isPrivate, ...patch });
+    onUpdate({ ...task, title, description, status, priority, assignee, dueDate, ...(task.dueTime !== undefined || dueTime ? { dueTime } : {}), ...(task.followUpDate !== undefined || followUpDate ? { followUpDate } : {}), ...(task.attachments !== undefined || attachments.length ? { attachments } : {}), comments, checklist, waitingOn, instructions, boardId, offeredTo, isPrivate, ...patch });
   }
 
   return (
@@ -386,12 +391,12 @@ export default function TaskDetailModal({
               <div className="text-[12px] font-semibold text-[#1F3A93] mb-1">
                 Instructions{task.assignedBy ? ` from ${nameOf(task.assignedBy)}` : ""}
               </div>
-              {/* Only the person who gave the instructions changes them; everyone else answers in Comments. */}
+              {/* Only the person who gave the instructions changes them; everyone else answers in Progress notes. */}
               {task.assignedBy && meEmail && task.assignedBy.toLowerCase() !== meEmail.toLowerCase() ? (
                 <>
                   <div className="text-[14px] whitespace-pre-wrap">{instructions || <span className="text-muted">No instructions.</span>}</div>
                   <div className="text-[12px] text-muted mt-1.5">
-                    To answer {nameOf(task.assignedBy)}, add a comment in the Comments tab below (it shows your name).
+                    To answer {nameOf(task.assignedBy)}, add a progress note below (it shows your name and the time).
                   </div>
                 </>
               ) : (
@@ -675,6 +680,73 @@ export default function TaskDetailModal({
                 </label>
               </div>
             </GenericDropdown>
+
+            {/* Follow up on: a reminder date; until then it's snoozed (no daily email, not due or overdue). */}
+            <GenericDropdown
+              open={followOpen}
+              setOpen={setFollowOpen}
+              trigger={
+                <>
+                  <AlarmClock size={13} strokeWidth={1.75} />
+                  {followUpDate ? `Follow up ${new Date(`${followUpDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : "Follow up"}
+                </>
+              }
+            >
+              <div className="p-2 flex flex-col gap-1 min-w-[240px]">
+                <div className="px-2 pt-1 pb-1.5 text-[12px] text-muted leading-snug">
+                  Until this day the task is snoozed: no daily email, and it isn&apos;t shown as due or overdue. On the day it comes back as a follow-up.
+                </div>
+                {(
+                  [
+                    ["Tomorrow", 1],
+                    ["In 3 days", 3],
+                    ["In 1 week", 7],
+                    ["In 2 weeks", 14],
+                    ["In 1 month", 30],
+                  ] as const
+                ).map(([label, days]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      const d = new Date();
+                      d.setDate(d.getDate() + days);
+                      const v = ymdOf(d);
+                      setFollowUpDate(v);
+                      commit({ followUpDate: v });
+                      setFollowOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl text-[13.5px] font-medium hover:bg-chip"
+                  >
+                    {label}
+                  </button>
+                ))}
+                <input
+                  type="date"
+                  value={followUpDate ?? ""}
+                  aria-label="Follow-up date"
+                  onChange={(e) => {
+                    const v = e.target.value || null;
+                    setFollowUpDate(v);
+                    commit({ followUpDate: v });
+                  }}
+                  className="w-full bg-card-alt rounded-lg px-3 py-2 text-[13.5px] outline-none mt-1"
+                />
+                {followUpDate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpDate(null);
+                      commit({ followUpDate: null });
+                      setFollowOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl text-[13px] text-muted hover:bg-chip"
+                  >
+                    Clear follow-up
+                  </button>
+                )}
+              </div>
+            </GenericDropdown>
           </div>
 
           {autoNote && (
@@ -705,10 +777,10 @@ export default function TaskDetailModal({
             {tab === "Time tracking" && (
               <TimeForTask entries={taskEntries} load={loadTaskEntries} />
             )}
-            {tab === "Comments" && (
+            {tab === "Progress notes" && (
               comments.length === 0 ? (
                 <div className="text-[13.5px] text-muted text-center py-2">
-                  No comments yet — start the conversation.
+                  No progress notes yet. Each note is signed with your name and the date, so everyone can see how it&apos;s going.
                 </div>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -757,7 +829,7 @@ export default function TaskDetailModal({
           </div>
         </div>
 
-        {tab === "Comments" && (
+        {tab === "Progress notes" && (
           <div className="px-7 pb-4">
             <div className="border border-line rounded-2xl px-4 py-3 flex items-center gap-2 bg-white">
               <button className="text-muted hover:text-ink">
@@ -769,7 +841,7 @@ export default function TaskDetailModal({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitComment();
                 }}
-                placeholder="Write a comment..."
+                placeholder="Add a progress note…"
                 className="flex-1 outline-none text-[14px] placeholder:text-muted bg-transparent"
               />
               <button

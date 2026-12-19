@@ -203,7 +203,12 @@ export default function DashboardHome() {
             {t.title}
           </span>
           <span className="text-[12px] text-muted flex-shrink-0">{statusMeta[t.status].label}</span>
-          {!done && t.dueDate && t.dueDate < todayStr && (
+          {!done && t.followUpDate && (
+            <span className={`text-[11.5px] font-semibold rounded-md px-1.5 py-0.5 flex-shrink-0 ${t.followUpDate <= todayStr ? "bg-[#E6EEFB] text-[#1F4E9C]" : "bg-[#F3F2F0] text-muted"}`}>
+              {t.followUpDate <= todayStr ? "Follow up today" : `Follow up ${new Date(`${t.followUpDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`}
+            </span>
+          )}
+          {!done && t.dueDate && t.dueDate < todayStr && !(t.followUpDate && t.followUpDate > todayStr) && (
             <span className="text-[11.5px] font-semibold bg-[#FDECEC] text-[#B42318] rounded-md px-1.5 py-0.5 flex-shrink-0">
               Overdue · {new Date(`${t.dueDate}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
             </span>
